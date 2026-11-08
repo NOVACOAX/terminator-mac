@@ -1,0 +1,9 @@
+.build/
+build/
+.superpowers/
+.impeccable/
+*.xcuserstate
+.DS_Store
+extension/key.pem
+.swiftpm/
+.personal-patterns
