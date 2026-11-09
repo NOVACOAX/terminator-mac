@@ -7,3 +7,4 @@ build/
 extension/key.pem
 .swiftpm/
 .personal-patterns
+.serena/
