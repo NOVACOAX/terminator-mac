@@ -19,7 +19,7 @@ let package = Package(
         .executableTarget(name: "term", dependencies: ["TerminatorKit"]),
         .executableTarget(name: "terminator-awake", dependencies: ["TerminatorKit"]),
         .testTarget(name: "TerminatorKitTests", dependencies: ["TerminatorKit"]),
-        .testTarget(name: "CLITests", dependencies: []),
+        .testTarget(name: "CLITests", dependencies: ["TerminatorKit"]),
     ],
     swiftLanguageModes: [.v6]
 )
