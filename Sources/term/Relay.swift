@@ -106,7 +106,7 @@ final class Recorder {
         record.childPid = childPid
         guard let logURL = try? store.create(record) else { return }
         active = true
-        logFD = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+        logFD = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
     }
 
     func append(_ buffer: UnsafeRawPointer, _ count: Int) {
@@ -153,18 +153,15 @@ struct PipeStream {
     var open = true
 }
 
-/// Where to send forwarded signals: the child's own group, or just the child (when it shares ours).
+/// Where to send forwarded signals: the child only. It shares term's process group, so a group-wide signal
+/// has already reached it; a signal sent to term alone is forwarded here.
 struct SignalTarget {
     let pid: pid_t
-    let ownGroup: Bool
 
     func forward(_ sig: Int32) {
-        if ownGroup {
-            kill(-pid, sig)
-        } else if sig != SIGINT {
-            // Same process group as term: the tty already delivered the Ctrl-C to the child.
-            kill(pid, sig)
-        }
+        // A terminal Ctrl-C goes to the whole foreground group, child included: don't deliver it twice.
+        if sig == SIGINT, tcgetpgrp(0) == getpgrp() { return }
+        kill(pid, sig)
     }
 }
 
@@ -172,9 +169,9 @@ struct SignalTarget {
 /// exits and its pipes close. Pipes still open 100 ms after the child exits (lingering grandchildren)
 /// are handed to a detached relay process. Returns the child's exit status.
 func relayPipes(
-    pid: pid_t, outFD: Int32, errFD: Int32, sigFD: Int32, target: SignalTarget, recorder: Recorder
+    pid: pid_t, streams initial: [PipeStream], sigFD: Int32, target: SignalTarget, recorder: Recorder
 ) -> Int32 {
-    var streams = [PipeStream(readFD: outFD, destination: 1), PipeStream(readFD: errFD, destination: 2)]
+    var streams = initial
     let buffer = UnsafeMutableRawPointer.allocate(byteCount: relayBufferSize, alignment: 16)
     var status: Int32?
     var deadline: Int64 = 0

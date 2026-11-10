@@ -22,7 +22,10 @@ func runPty(
     argv: [UnsafeMutablePointer<CChar>?], envp: [UnsafeMutablePointer<CChar>?],
     sigFD: Int32, recorder: Recorder
 ) -> Int32? {
-    let stdinIsTTY = isatty(0) != 0
+    // Only touch the terminal (raw mode, reads) while we are its foreground process group. A job started
+    // with `term cmd &` is not, and tcsetattr / read there would stop it with SIGTTOU / SIGTTIN.
+    let stdinIsTTY = isatty(0) != 0 && tcgetpgrp(0) == getpgrp()
+    let stdinIsBackgroundTTY = isatty(0) != 0 && !stdinIsTTY
     let stderrIsTTY = isatty(2) != 0
 
     var master: Int32 = -1
@@ -44,7 +47,11 @@ func runPty(
     // The new session leader opens the slave as fd 1 and so acquires it as its controlling terminal.
     let spawned = spawnChild(argv: argv, envp: envp, newSession: true) { actions in
         posix_spawn_file_actions_addopen(&actions, 1, slaveName, O_RDWR, 0)
-        if stdinIsTTY { posix_spawn_file_actions_adddup2(&actions, 1, 0) }
+        if stdinIsTTY {
+            posix_spawn_file_actions_adddup2(&actions, 1, 0)
+        } else if stdinIsBackgroundTTY {
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        }
         if stderrIsTTY { posix_spawn_file_actions_adddup2(&actions, 1, 2) }
     }
     close(slave)

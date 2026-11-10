@@ -29,6 +29,21 @@ import Testing
         }
     }
 
+    @Test func runFilesAreOwnerOnly() throws {
+        try withTempDir { dir in
+            let store = RunStore(root: dir.appending(path: "runs"))
+            let log = try store.create(.fixture(id: "p1"))
+            func mode(_ url: URL) throws -> Int {
+                (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int ?? -1) & 0o777
+            }
+            #expect(try mode(store.root) == 0o700)
+            #expect(try mode(log.deletingLastPathComponent()) == 0o700)
+            #expect(try mode(log.deletingLastPathComponent().appending(path: "meta.json")) == 0o600)
+            try store.update(.fixture(id: "p1"))
+            #expect(try mode(log.deletingLastPathComponent().appending(path: "meta.json")) == 0o600)
+        }
+    }
+
     @Test func createRejectsPathTraversalIds() throws {
         try withTempDir { dir in
             let store = RunStore(root: dir)

@@ -11,7 +11,7 @@ enum SpawnResult {
 
 func spawnChild(
     argv: [UnsafeMutablePointer<CChar>?], envp: [UnsafeMutablePointer<CChar>?], newSession: Bool = false,
-    ownGroup: Bool = false, actions configure: (inout posix_spawn_file_actions_t?) -> Void
+    actions configure: (inout posix_spawn_file_actions_t?) -> Void
 ) -> SpawnResult {
     var actions: posix_spawn_file_actions_t?
     var attr: posix_spawnattr_t?
@@ -23,10 +23,6 @@ func spawnChild(
     }
     var flags: Int32 = 0
     if newSession { flags |= 0x0400 /* POSIX_SPAWN_SETSID */ }
-    if ownGroup {
-        flags |= Int32(POSIX_SPAWN_SETPGROUP)
-        posix_spawnattr_setpgroup(&attr, 0)
-    }
     posix_spawnattr_setflags(&attr, Int16(flags))
     configure(&actions)
 
@@ -84,6 +80,13 @@ func currentDirectory() -> String {
     return getcwd(&buffer, buffer.count) != nil ? String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
 }
 
+/// True when fds 1 and 2 refer to the same file (same device and inode, inode known).
+func standardStreamsShareFile() -> Bool {
+    var a = stat(), b = stat()
+    guard fstat(1, &a) == 0, fstat(2, &b) == 0 else { return false }
+    return a.st_ino != 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino
+}
+
 func nearestClaudePid() -> Int32? { ProcessTree.nearestClaude(of: getpid()) }
 
 // MARK: - Entry
@@ -102,8 +105,10 @@ if args.first == "--claude-prefix" {
     func nonEmptyEnv(_ name: String) -> String? {
         getenv(name).map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
-    let shell = nonEmptyEnv("CLAUDE_CODE_SHELL") ?? nonEmptyEnv("SHELL") ?? "/bin/zsh"
-    argv = [strdup(shell), strdup("-c"), rawArgs[1], nil]
+    let shell = ShellChoice.resolve(
+        script: args[1], claudeCodeShell: nonEmptyEnv("CLAUDE_CODE_SHELL"), shell: nonEmptyEnv("SHELL"))
+    // Claude itself runs `<shell> -c -l '<prefix> <script>'`, so the script it meant to run sees a login shell.
+    argv = [strdup(shell), strdup("-c"), strdup("-l"), rawArgs[1], nil]
     claudeScript = args[1]
 } else if args.isEmpty {
     fputs("usage: term <command> [args...]\n       term --claude-prefix <shell-script-string>\n", stderr)
@@ -141,28 +146,32 @@ if isatty(1) != 0 {
     guard let s = runPty(argv: argv, envp: envp, sigFD: sigFD, recorder: recorder) else { execOrExit(argv) }
     status = s
 } else {
+    // When fds 1 and 2 are the same open file (Claude's Bash tool), the child gets ONE pipe on both, so the
+    // order in which it wrote stdout and stderr survives. Otherwise each stream keeps its own pipe.
+    let shared = standardStreamsShareFile()
     var outPipe: [Int32] = [0, 0]
-    var errPipe: [Int32] = [0, 0]
-    guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else { execOrExit(argv) }
-    for fd in outPipe + errPipe { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+    var errPipe: [Int32] = [-1, -1]
+    guard pipe(&outPipe) == 0, shared || pipe(&errPipe) == 0 else { execOrExit(argv) }
+    for fd in outPipe + errPipe where fd >= 0 { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
 
-    // With a terminal on stdin the child must stay in our process group, or reading it would stop it.
-    let ownGroup = isatty(0) == 0
-    let spawned = spawnChild(argv: argv, envp: envp, ownGroup: ownGroup) { actions in
+    // The child stays in term's own process group (like the command would without term), so a group kill
+    // aimed at term (Claude's timeout/cancel) reaches it too.
+    let spawned = spawnChild(argv: argv, envp: envp) { actions in
         posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
+        posix_spawn_file_actions_adddup2(&actions, shared ? outPipe[1] : errPipe[1], 2)
     }
     close(outPipe[1])
-    close(errPipe[1])
+    if errPipe[1] >= 0 { close(errPipe[1]) }
     switch spawned {
     case .failure(let err):
         reportSpawnFailure(argv, err)
         exit(spawnExitCode(spawned))
     case .success(let pid):
         recorder.begin(childPid: pid)
+        var streams = [PipeStream(readFD: outPipe[0], destination: 1)]
+        if !shared { streams.append(PipeStream(readFD: errPipe[0], destination: 2)) }
         status = relayPipes(
-            pid: pid, outFD: outPipe[0], errFD: errPipe[0], sigFD: sigFD,
-            target: SignalTarget(pid: pid, ownGroup: ownGroup), recorder: recorder)
+            pid: pid, streams: streams, sigFD: sigFD, target: SignalTarget(pid: pid), recorder: recorder)
     }
 }
 

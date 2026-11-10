@@ -5,6 +5,7 @@ public enum RunStoreError: Error, Sendable, Equatable {
 }
 
 /// File-backed store of run records. Layout: `root/<id>/meta.json` and `root/<id>/output.log`.
+/// Directories are created 0700 and files 0600 (run output can contain secrets).
 public struct RunStore: Sendable {
     public static let defaultSizeCap: UInt64 = 200 * 1024 * 1024
 
@@ -29,7 +30,10 @@ public struct RunStore: Sendable {
     @discardableResult
     public func create(_ r: RunRecord) throws -> URL {
         guard Self.isValidID(r.id) else { throw RunStoreError.invalidID(r.id) }
-        try FileManager.default.createDirectory(at: dir(r.id), withIntermediateDirectories: true)
+        let fm = FileManager.default
+        let private700: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: private700)
+        try fm.createDirectory(at: dir(r.id), withIntermediateDirectories: true, attributes: private700)
         try write(r)
         return outputURL(id: r.id)
     }
@@ -113,7 +117,10 @@ public struct RunStore: Sendable {
 
     private func write(_ r: RunRecord) throws {
         let data = try JSONEncoder().encode(r)
-        try data.write(to: metaURL(in: dir(r.id)), options: .atomic)
+        let url = metaURL(in: dir(r.id))
+        try data.write(to: url, options: .atomic)
+        // Run output can contain secrets: owner-only, like the log.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     private func read(dir: URL) -> RunRecord? {

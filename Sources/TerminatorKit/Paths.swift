@@ -14,6 +14,10 @@ public enum TerminatorPaths {
         return support.appending(path: "Terminator", directoryHint: .isDirectory)
     }
 
+    /// Stable home of the installed `term` and `terminator-awake` copies. Claude's settings point here, never
+    /// into the `.app` bundle, so moving or deleting the app cannot break Claude's Bash tool.
+    public static var binDir: URL { home.appending(path: "bin", directoryHint: .isDirectory) }
+
     public static var runs: URL { home.appending(path: "runs", directoryHint: .isDirectory) }
     public static var sleep: URL { home.appending(path: "sleep", directoryHint: .isDirectory) }
     public static var settingsFile: URL { home.appending(path: "settings.json", directoryHint: .notDirectory) }

@@ -274,4 +274,117 @@ func logData(in home: URL, _ r: RunRecord) -> Data {
         try? FileManager.default.removeItem(atPath: environment["TERMINATOR_HOME"]!)
         #expect(String(decoding: data, as: UTF8.self).contains("tty"))
     }
+
+    // MARK: - Final-review regressions
+
+    /// Claude hands the Bash tool ONE file for both stdout and stderr; ordering must survive the relay.
+    @Test func sharedStdoutStderrFileKeepsExactInterleaving() throws {
+        try withHome { home in
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let file = home.appending(path: "both.out")
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: file)
+            let p = Process()
+            p.executableURL = CLIPaths.binary("term")
+            p.arguments = ["sh", "-c", "i=0; while [ $i -lt 300 ]; do echo o$i; echo e$i >&2; i=$((i+1)); done"]
+            var environment = ProcessInfo.processInfo.environment
+            environment["TERMINATOR_RUN_ID"] = nil
+            environment["TERMINATOR_HOME"] = home.path
+            p.environment = environment
+            p.standardOutput = handle
+            p.standardError = handle   // same open file for fds 1 and 2
+            p.standardInput = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            try handle.close()
+            let expected = (0..<300).map { "o\($0)\ne\($0)\n" }.joined()
+            #expect(String(decoding: try Data(contentsOf: file), as: UTF8.self) == expected)
+        }
+    }
+
+    @Test func claudePrefixWorksWhenShellVariableIsUnusable() throws {
+        try withHome { home in
+            let r = try runTerm(
+                ["--claude-prefix", "echo hi"], home: home,
+                env: ["CLAUDE_CODE_SHELL": "", "SHELL": "/usr/bin/false", "ZDOTDIR": home.path])
+            #expect(r.out == "hi\n")
+            #expect(r.status == 0)
+        }
+    }
+
+    /// Claude kills a Bash command by process group; the wrapped child must be in term's group.
+    @Test func groupKillLeavesNoSurvivor() throws {
+        try withHome { home in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "set -m; \"$0\" sleep 30 & echo $!; wait"]
+            // $0 is passed through the argument list so paths with spaces work.
+            p.arguments?.append(CLIPaths.binary("term").path)
+            var environment = ProcessInfo.processInfo.environment
+            environment["TERMINATOR_RUN_ID"] = nil
+            environment["TERMINATOR_HOME"] = home.path
+            p.environment = environment
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardInput = FileHandle.nullDevice
+            try p.run()
+            let line = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self)
+            let termPid = try #require(Int32(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+            #expect(getpgid(termPid) == termPid)   // job control made term its own group leader
+
+            var sleeper: Int32 = 0
+            for _ in 0..<50 where sleeper == 0 {
+                let pg = Process()
+                pg.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+                pg.arguments = ["-P", String(termPid)]
+                let o = Pipe()
+                pg.standardOutput = o
+                try pg.run()
+                let text = String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                pg.waitUntilExit()
+                sleeper = Int32(text.split(separator: "\n").first ?? "") ?? 0
+                if sleeper == 0 { usleep(100_000) }
+            }
+            let child = try #require(sleeper != 0 ? sleeper : nil)
+            defer { kill(child, SIGKILL) }
+            #expect(getpgid(child) == termPid)
+
+            kill(-termPid, SIGKILL)
+            p.waitUntilExit()
+            var alive = true
+            for _ in 0..<50 where alive {
+                alive = kill(child, 0) == 0
+                if alive { usleep(100_000) }
+            }
+            #expect(!alive)
+        }
+    }
+
+    /// `term cmd &` from an interactive shell must not be stopped by SIGTTOU/SIGTTIN.
+    @Test func backgroundedPtyRunIsNotStopped() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "term-bg-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        p.arguments = ["-q", "/dev/null", "/bin/sh", "-c",
+                       "set -m; \"$0\" sh -c 'echo child-ran' & wait $!; echo rc=$?", CLIPaths.binary("term").path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["TERMINATOR_RUN_ID"] = nil
+        environment["TERMINATOR_HOME"] = home.path
+        p.environment = environment
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        // Without the fix the backgrounded term is stopped and script never finishes.
+        let scriptPid = p.processIdentifier
+        let watchdog = DispatchWorkItem { kill(scriptPid, SIGKILL) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        watchdog.cancel()
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains("child-ran"))
+        #expect(text.contains("rc=0"))
+    }
 }
