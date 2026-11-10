@@ -1,0 +1,39 @@
+#!/bin/bash
+# Enable with scripts/setup-dev.sh.
+# When main is being pushed: build the release app (a failed build blocks the push), then, if
+# v$(cat VERSION) has not been released yet, start scripts/release.sh in the background so the
+# GitHub release is published once the push has landed. Other branches and tags are ignored.
+root="$(git rev-parse --show-toplevel)" || exit 0
+cd "$root" || exit 0
+
+pushing_main=0
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+    [ "$remote_ref" = "refs/heads/main" ] && pushing_main=1
+done
+[ "$pushing_main" -eq 1 ] || exit 0
+
+echo "pre-push: building the release app before pushing main..."
+build_log="$(mktemp)"
+if ! scripts/build-app.sh --release > "$build_log" 2>&1; then
+    tail -n 30 "$build_log" >&2
+    rm -f "$build_log"
+    echo "pre-push: the release build failed, push blocked" >&2
+    exit 1
+fi
+rm -f "$build_log"
+
+if ! command -v gh > /dev/null || ! gh auth status > /dev/null 2>&1; then
+    echo "pre-push: gh is not logged in, so no GitHub release will be made. Push continues."
+    exit 0
+fi
+
+tag="v$(tr -d '[:space:]' < VERSION)"
+if gh release view "$tag" > /dev/null 2>&1; then
+    exit 0
+fi
+
+mkdir -p build
+nohup scripts/release.sh > build/release.log 2>&1 < /dev/null &
+echo "pre-push: $tag is not released yet; scripts/release.sh is running in the background."
+echo "pre-push: it publishes once the push lands. Log: $root/build/release.log"
+exit 0
