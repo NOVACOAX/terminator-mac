@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Terminator Companion",
+  "version": "0.1.0",
+  "description": "Lets the Terminator Mac app list, close and measure browser tabs over a localhost connection.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtMI8IvTa84MVAC+0BI1Wk4dtOeFStgU+fnMoGkDDW+ed7uDPDEQxB7TJgTBRhanXqHd6zzc3USwkV+UPGREROvxC6wWXczJxe+4nHrM8cRe6bas81dPfn5wuGhK39ssYytTYmGFDTc4nIUfJ9xk3pZOkWIn+CljgB0YVWnQPC6pqZVS0m+yOln9I2bjkdV1DmFPcqCNOPuPJ4uobo89Y5E3xZvLQGgJ9RIk5+bKgPamu4WUGjhVT+2QFLOT1TcWtgBH/S25z2GoKeoY/s6sgDSdeI8n/8bGvyUcmChh3QrZJZ9Eb+v0xlhCNUQ7LCfhc7TLTpJXR88J7yaBWzLD7wwIDAQAB",
+  "permissions": ["tabs", "debugger"],
+  "background": { "service_worker": "background.js" }
+}
