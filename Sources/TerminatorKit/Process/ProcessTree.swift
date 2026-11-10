@@ -13,7 +13,7 @@ public enum ProcessTree {
         var buffer = [CChar](repeating: 0, count: 4096)
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
         guard length > 0 else { return nil }
-        return String(cString: buffer)
+        return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
     /// Short process name (`p_comm` style, truncated by the kernel), or nil when unreadable.
@@ -50,7 +50,7 @@ public enum ProcessTree {
         path.split(separator: "/", omittingEmptySubsequences: true).last ?? ""
     }
 
-    private static func bsdInfo(_ pid: Int32) -> proc_bsdinfo? {
+    static func bsdInfo(_ pid: Int32) -> proc_bsdinfo? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         let n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)

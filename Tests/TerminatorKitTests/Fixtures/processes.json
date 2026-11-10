@@ -1,0 +1,362 @@
+[
+ {
+  "pid": 100,
+  "ppid": 1,
+  "path": "/Applications/Visual Studio Code.app/Contents/MacOS/Electron",
+  "args": [
+   "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 101,
+  "ppid": 100,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+  "args": [
+   "x",
+   "--type=renderer"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 102,
+  "ppid": 100,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (GPU).app/Contents/MacOS/Code Helper (GPU)",
+  "args": [
+   "x",
+   "--type=gpu-process"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 103,
+  "ppid": 100,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=node.mojom.NodeService"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 104,
+  "ppid": 103,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+  "args": [
+   "x",
+   "/Users/someone/.vscode/extensions/dbaeumer.vscode-eslint-3.0.34/server/out/eslintServer.js",
+   "--node-ipc"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 105,
+  "ppid": 103,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+  "args": [
+   "x",
+   "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/json-language-features/server/dist/node/jsonServerMain",
+   "--node-ipc"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 106,
+  "ppid": 100,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=node.mojom.NodeService"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 107,
+  "ppid": 106,
+  "path": "/bin/zsh",
+  "args": [
+   "-zsh"
+  ],
+  "cwd": "/Users/someone/Developer/proj"
+ },
+ {
+  "pid": 108,
+  "ppid": 107,
+  "path": "/opt/homebrew/bin/node",
+  "args": [
+   "node",
+   "server.js"
+  ],
+  "cwd": "/Users/someone/Developer/proj"
+ },
+ {
+  "pid": 109,
+  "ppid": 100,
+  "path": "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=node.mojom.NodeService",
+   "--lang=en-US"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 200,
+  "ppid": 1,
+  "path": "/Applications/Cursor.app/Contents/MacOS/Cursor",
+  "args": [
+   "/Applications/Cursor.app/Contents/MacOS/Cursor"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 201,
+  "ppid": 200,
+  "path": "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=node.mojom.NodeService"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 202,
+  "ppid": 201,
+  "path": "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)",
+  "args": [
+   "x",
+   "/Users/someone/.cursor/extensions/ms-python.vscode-pylance-2024.5.1/dist/server.bundle.js"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 300,
+  "ppid": 1,
+  "path": "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+  "args": [
+   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 301,
+  "ppid": 300,
+  "path": "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Versions/1.0/Helpers/Brave Browser Helper (Renderer).app/Contents/MacOS/Brave Browser Helper (Renderer)",
+  "args": [
+   "x",
+   "--type=renderer"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 400,
+  "ppid": 1,
+  "path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "args": [
+   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 401,
+  "ppid": 400,
+  "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.38/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)",
+  "args": [
+   "x",
+   "--type=renderer",
+   "--lang=en-US"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 402,
+  "ppid": 400,
+  "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.38/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)",
+  "args": [
+   "x",
+   "--type=gpu-process"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 403,
+  "ppid": 400,
+  "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.38/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=network.mojom.NetworkService"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 404,
+  "ppid": 1,
+  "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.38/Helpers/chrome_crashpad_handler",
+  "args": [
+   "x",
+   "--monitor-self-annotation=ptype=crashpad-handler"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 500,
+  "ppid": 1,
+  "path": "/Applications/Claude.app/Contents/MacOS/Claude",
+  "args": [
+   "/Applications/Claude.app/Contents/MacOS/Claude"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 501,
+  "ppid": 500,
+  "path": "/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)",
+  "args": [
+   "x",
+   "--type=renderer"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 502,
+  "ppid": 500,
+  "path": "/Applications/Claude.app/Contents/Helpers/disclaimer",
+  "args": [
+   "disclaimer",
+   "--pgroup",
+   "--",
+   "/opt/homebrew/bin/node",
+   "/Users/someone/Developer/image-resolver-mcp/build/index.js"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 503,
+  "ppid": 502,
+  "path": "/opt/homebrew/bin/node",
+  "args": [
+   "node",
+   "/Users/someone/Developer/image-resolver-mcp/build/index.js"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 504,
+  "ppid": 500,
+  "path": "/Applications/Claude.app/Contents/Helpers/disclaimer",
+  "args": [
+   "disclaimer",
+   "--pgroup",
+   "--",
+   "/Users/someone/Library/Application Support/Claude/claude-code/2.1.317/abc/claude.app/Contents/MacOS/claude",
+   "--output-format",
+   "stream-json"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 505,
+  "ppid": 504,
+  "path": "/Users/someone/Library/Application Support/Claude/claude-code/2.1.317/abc/claude.app/Contents/MacOS/claude",
+  "args": [
+   "claude",
+   "--output-format",
+   "stream-json"
+  ],
+  "cwd": "/Users/someone/Developer/proj"
+ },
+ {
+  "pid": 506,
+  "ppid": 505,
+  "path": "/Users/someone/.local/bin/uv",
+  "args": [
+   "uv",
+   "tool",
+   "uvx",
+   "serena"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 507,
+  "ppid": 506,
+  "path": "/Users/someone/.cache/uv/archive/bin/python",
+  "args": [
+   "python",
+   "serena"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 508,
+  "ppid": 500,
+  "path": "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper",
+  "args": [
+   "x",
+   "--type=utility",
+   "--utility-sub-type=audio.mojom.AudioService"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 600,
+  "ppid": 103,
+  "path": "/Users/someone/.vscode/extensions/anthropic.claude-code-2.0.5-darwin-arm64/resources/native-binary/claude",
+  "args": [
+   "claude"
+  ],
+  "cwd": "/Users/someone/Developer/other"
+ },
+ {
+  "pid": 601,
+  "ppid": 600,
+  "path": "/usr/bin/git",
+  "args": [
+   "git",
+   "status"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 700,
+  "ppid": 1,
+  "path": "/Users/someone/.local/share/claude/versions/2.1.191",
+  "args": [
+   "claude"
+  ],
+  "cwd": "/Users/someone/Developer/cli-proj"
+ },
+ {
+  "pid": 701,
+  "ppid": 700,
+  "path": "/usr/bin/caffeinate",
+  "args": [
+   "caffeinate",
+   "-i"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 800,
+  "ppid": 1,
+  "path": "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+  "args": [
+   "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"
+  ],
+  "cwd": null
+ },
+ {
+  "pid": 410,
+  "ppid": 1,
+  "path": "/private/var/folders/xx/abcdef/X/com.google.Chrome.code_sign_clone/code_sign_clone.AbCdEf/Google Chrome.app.bundle/Contents/MacOS/Google Chrome",
+  "args": [
+   "/private/var/folders/xx/abcdef/X/com.google.Chrome.code_sign_clone/code_sign_clone.AbCdEf/Google Chrome.app.bundle/Contents/MacOS/Google Chrome"
+  ],
+  "cwd": null
+ }
+]
