@@ -10,6 +10,8 @@ public struct TerminatorSettings: Codable, Sendable, Equatable {
     public var heatSustainSeconds = 120.0
     public var refreshSeconds = 2.0
     public var launchAtLogin = false
+    /// Set once the first-run setup screen has been shown and dismissed.
+    public var setupCompleted = false
 
     public init() {}
 
@@ -27,6 +29,7 @@ public struct TerminatorSettings: Codable, Sendable, Equatable {
             ?? d.heatSustainSeconds
         refreshSeconds = try c.decodeIfPresent(Double.self, forKey: .refreshSeconds) ?? d.refreshSeconds
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        setupCompleted = try c.decodeIfPresent(Bool.self, forKey: .setupCompleted) ?? d.setupCompleted
     }
 
     /// Defaults on a missing or corrupt file.

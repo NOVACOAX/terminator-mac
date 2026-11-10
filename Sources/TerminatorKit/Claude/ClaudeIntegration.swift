@@ -65,8 +65,12 @@ public struct ClaudeIntegration: Sendable {
         return URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".claude/settings.json")
     }
 
+    /// `$TERMINATOR_BIN_DIR` if set (for testing), else `~/.local/bin`.
     public static var defaultBinDir: URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".local/bin", directoryHint: .isDirectory)
+        if let override = ProcessInfo.processInfo.environment["TERMINATOR_BIN_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".local/bin", directoryHint: .isDirectory)
     }
 
     public init(

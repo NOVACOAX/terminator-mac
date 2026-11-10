@@ -35,5 +35,12 @@ struct TerminatorApp: App {
         }
         .defaultSize(width: 1040, height: 680)
         .defaultLaunchBehavior(.suppressed)
+
+        Window("Set up Terminator", id: "setup") {
+            SetupView()
+                .environment(delegate.model)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
     }
 }

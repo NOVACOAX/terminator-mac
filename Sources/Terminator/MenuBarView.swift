@@ -9,12 +9,37 @@ struct MenuBarLabel: View {
     var body: some View {
         let blockers = model.sleepBlockerCount
         HStack(spacing: 4) {
-            Image(systemName: "flame")
+            MenuBarGlyph()
             Text(blockers > 0 ? "\(model.thermal.label) ☕ \(blockers)" : model.thermal.label)
         }
         .onChange(of: model.windowRequests) {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
+        }
+        // The label is the one view that exists from launch, so first-run setup opens from here.
+        .task {
+            if !model.settings.setupCompleted {
+                openWindow(id: "setup")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+    }
+}
+
+/// The template glyph from the bundle, or the flame symbol when run outside an app bundle.
+private struct MenuBarGlyph: View {
+    private static let image: NSImage? = {
+        guard let image = NSImage(named: "MenuBarGlyph") else { return nil }
+        image.isTemplate = true
+        image.size = NSSize(width: 18, height: 18)
+        return image
+    }()
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image)
+        } else {
+            Image(systemName: "flame")
         }
     }
 }

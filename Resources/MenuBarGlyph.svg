@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <!-- Template glyph source: black flame and slash, with a white gap around the slash.
+       scripts/make-icons.swift turns white into transparency so the PNGs are black-on-clear template images. -->
+  <path fill="#000" transform="translate(-9.44 -9.33) scale(.0536)" d="M512 230c40 120 190 200 190 370a190 190 0 0 1-380 0c0-90 50-140 90-190 10 60 40 90 70 100-20-110 0-200 30-280z"/>
+  <path d="M-2 38L38 -2" stroke="#fff" stroke-width="7.4"/>
+  <path d="M4 32L32 4" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

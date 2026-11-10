@@ -35,7 +35,11 @@ final class AppModel {
     var runs: [RunRecord] = []
     var thermal = ThermalStatus(state: ProcessInfo.processInfo.thermalState, cpuTemperatureC: nil)
     var system = SystemStats()
-    var settings = TerminatorSettings.load()
+    var settings = TerminatorSettings.load() {
+        didSet { if settings != oldValue { try? settings.save() } }
+    }
+    @ObservationIgnored let notifier = Notifier()
+    @ObservationIgnored private var policy = NotificationPolicy()
     @ObservationIgnored let chrome = ChromeBridge()
     var selectedSection: Section = .overview {
         didSet { if selectedSection != oldValue { refresh(); startNetLoop() } }
@@ -47,6 +51,8 @@ final class AppModel {
     var popoverVisible = false
     /// Bumped to ask the always-alive menu bar label to open the main window.
     var windowRequests = 0
+    /// Bumped to ask the menu bar label to open the setup window.
+    var setupRequests = 0
 
     // Indexes rebuilt on every publish.
     @ObservationIgnored private(set) var processIndex: [Int32: ClassifiedProcess] = [:]
@@ -66,6 +72,8 @@ final class AppModel {
     @ObservationIgnored private var netTask: Task<Void, Never>?
 
     init() {
+        notifier.onAction = { [weak self] action in self?.performIfStillValid(action) }
+        notifier.activate()
         chrome.start()
         startLoop()
     }
@@ -135,6 +143,50 @@ final class AppModel {
             lastThermal = now
         }
         system = s.system
+        evaluateNotifications(now: now)
+    }
+
+    func completeSetup() {
+        if !settings.setupCompleted { settings.setupCompleted = true }
+    }
+
+    // MARK: Notifications
+
+    /// `TERMINATOR_DEBUG_HOT=fair` makes "warm" count as hot, `=always` makes everything hot.
+    /// Only for checking the notification flow by hand.
+    private var thermalForPolicy: ThermalStatus {
+        let debug = ProcessInfo.processInfo.environment["TERMINATOR_DEBUG_HOT"]
+        let hot = debug == "always" || (debug == "fair" && thermal.state == .fair)
+        return hot ? ThermalStatus(state: .serious, cpuTemperatureC: thermal.cpuTemperatureC) : thermal
+    }
+
+    private func evaluateNotifications(now: Date) {
+        let lingering: [(target: ProcessTarget, description: String, runningFor: TimeInterval)] = caffeinates.compactMap { item in
+            if case .claudeSession(_, let alive, _) = item.origin, alive { return nil }
+            let a = item.args
+            // A caffeinate with a timeout, a watched pid or a command of its own ends by itself.
+            guard a.timeoutSeconds == nil, a.waitPid == nil, a.command == nil,
+                  case .allowed = permission(for: item.process) else { return nil }
+            return (
+                ProcessTarget(pid: item.process.pid, startTime: item.process.startTime),
+                a.plainDescription, now.timeIntervalSince(item.process.startTime))
+        }
+        let pending = policy.evaluate(
+            now: now, thermal: thermalForPolicy, topCulprit: topCulprits(limit: 1).first,
+            lingeringCaffeinates: lingering, settings: settings)
+        for n in pending { notifier.deliver(n) }
+    }
+
+    /// The notification action handler: re-checks that the target is still the same live process
+    /// (or tab) before acting.
+    func performIfStillValid(_ action: CulpritAction) {
+        switch action {
+        case .kill(let t), .endCaffeinate(let t):
+            guard ProcessTree.isRunning(pid: t.pid) else { return }
+        case .closeTab(let id):
+            guard chrome.connected, chrome.tabs.contains(where: { $0.id == id }) else { return }
+        }
+        perform(action)
     }
 
     // MARK: Network bytes (nettop is expensive: only while Ports is on screen)
