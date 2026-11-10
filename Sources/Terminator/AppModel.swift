@@ -26,6 +26,8 @@ final class AppModel {
     var processes: [ClassifiedProcess] = []
     var ports: [ListeningPort] = []
     var connections: [SocketConnection] = []
+    /// False until the first port scan finishes, so the UI does not claim nothing is listening.
+    var portsScanned = false
     var netBytes: [Int32: (UInt64, UInt64)] = [:]
     var assertions: [PowerAssertion] = []
     var caffeinates: [CaffeinateItem] = []
@@ -122,6 +124,7 @@ final class AppModel {
         if let ports = s.ports {
             self.ports = ports.listening
             connections = ports.connections
+            portsScanned = true
         }
         assertions = s.assertions
         caffeinates = s.caffeinates

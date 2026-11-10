@@ -113,8 +113,9 @@ struct SectionScaffold<Content: View, Accessory: View>: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
-            content
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

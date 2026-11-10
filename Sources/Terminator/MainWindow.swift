@@ -29,18 +29,15 @@ struct SectionRouter: View {
     var body: some View {
         switch section {
         case .overview: OverviewView()
+        case .chrome: ChromeView()
+        case .vscode: VSCodeView()
+        case .claude: ClaudeView()
+        case .ports: PortsView()
+        case .sleep: SleepView()
+        case .runs: RunsView()
+        case .other: OtherView()
         case .settings: SettingsView()
-        default: SectionPlaceholder(section: section)
         }
-    }
-}
-
-struct SectionPlaceholder: View {
-    @Environment(AppModel.self) private var model
-    let section: Section
-
-    var body: some View {
-        EmptyState(symbol: section.symbol, title: model.sidebarTitle(section), message: "Coming soon.")
     }
 }
 
@@ -85,7 +82,6 @@ extension AppModel {
         switch section {
         case .sleep: sleepBlockerCount
         case .runs: runs.count
-        case .ports: ports.count
         default: 0
         }
     }
