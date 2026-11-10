@@ -1,0 +1,89 @@
+{
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000",
+    "BASH_DEFAULT_TIMEOUT_MS": 120000,
+    "GREETING": "café ✓ — naïve \"quoted\" \\ path\ttab"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(swift build:*)",
+      "mcp__serena__find_symbol"
+    ],
+    "deny": [
+      "Read(./.env)"
+    ],
+    "defaultMode": "acceptEdits"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/someone/.claude/hooks/rtk-rewrite.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "headroom init hook ensure"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/someone/.claude/hooks/log-prompt.sh"
+          },
+          {
+            "type": "command",
+            "command": "bash -c 'caffeinate -dimsu & echo $! > /tmp/claude_caffeinate.pid'"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "kill $(cat /tmp/claude_caffeinate.pid) 2>/dev/null; rm -f /tmp/claude_caffeinate.pid"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/someone/.claude/hooks/notify-done.sh",
+            "timeout": 10,
+            "statusMessage": "Notifying…"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "opus",
+  "statusLine": {
+    "type": "command",
+    "command": "/Users/someone/.claude/statusline.sh"
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true
+  },
+  "alwaysThinkingEnabled": true,
+  "cleanupPeriodDays": 30,
+  "temperature": 1.0,
+  "largeNumber": 12345678901234567890,
+  "exponent": 1.5e-3,
+  "nothing": null
+}

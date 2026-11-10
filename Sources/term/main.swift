@@ -84,14 +84,7 @@ func currentDirectory() -> String {
     return getcwd(&buffer, buffer.count) != nil ? String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
 }
 
-func nearestClaudePid() -> Int32? {
-    let me = getpid()
-    if let pid = ProcessTree.nearestAncestor(of: me, basename: "claude") { return pid }
-    // Native CLI installs run as `.../claude/versions/<version>`.
-    return ProcessTree.ancestorPids(of: me).first {
-        ProcessTree.executablePath(of: $0)?.contains("/claude/versions/") == true
-    }
-}
+func nearestClaudePid() -> Int32? { ProcessTree.nearestClaude(of: getpid()) }
 
 // MARK: - Entry
 

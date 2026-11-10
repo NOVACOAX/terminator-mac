@@ -46,6 +46,19 @@ public enum ProcessTree {
         return nil
     }
 
+    /// Nearest ancestor that is the Claude CLI: basename `claude`, or the native install's
+    /// version-named binary under `.../claude/versions/<version>`.
+    public static func nearestClaude(of pid: Int32) -> Int32? {
+        if let found = nearestAncestor(of: pid, basename: "claude") { return found }
+        return ancestorPids(of: pid).first { executablePath(of: $0)?.contains("/claude/versions/") == true }
+    }
+
+    /// True when `pid` exists and is not a zombie (a killed child nobody has waited for yet).
+    public static func isRunning(pid: Int32) -> Bool {
+        guard pid > 0, let info = bsdInfo(pid) else { return false }
+        return info.pbi_status != 5  // SZOMB
+    }
+
     private static func lastComponent(_ path: String) -> Substring {
         path.split(separator: "/", omittingEmptySubsequences: true).last ?? ""
     }

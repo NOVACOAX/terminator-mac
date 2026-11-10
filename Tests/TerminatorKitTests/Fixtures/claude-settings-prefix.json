@@ -1,0 +1,6 @@
+{
+  "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "/Users/someone/bin/other-wrapper"
+  },
+  "model": "sonnet"
+}
