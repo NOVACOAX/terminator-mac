@@ -272,7 +272,10 @@ func logData(in home: URL, _ r: RunRecord) -> Data {
             }
             let base = try median { try time("/usr/bin/true", []) }
             let wrapped = try median { try time(CLIPaths.binary("term").path, ["true"]) }
-            #expect(wrapped - base < 15, "term added \(wrapped - base) ms")
+            // Process spawns are several times slower on shared CI VMs (GitHub sets CI=true), so the
+            // budget there only catches real regressions; on a Mac the 15 ms budget applies.
+            let budget = ProcessInfo.processInfo.environment["CI"] == nil ? 15.0 : 40.0
+            #expect(wrapped - base < budget, "term added \(wrapped - base) ms (budget \(budget) ms)")
         }
     }
 
