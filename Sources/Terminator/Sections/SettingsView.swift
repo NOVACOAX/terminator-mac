@@ -52,7 +52,7 @@ struct SettingsView: View {
                 }
 
                 SwiftUI.Section("General") {
-                    Toggle("Launch at login", isOn: Binding(get: { launchEnabled }, set: setLaunchAtLogin))
+                    Toggle("Launch at login", isOn: Binding(get: { launchEnabled }, set: { setLaunchAtLogin($0) }))
                     if let launchError { Text(launchError).font(.caption).foregroundStyle(.red) }
                 }
 
