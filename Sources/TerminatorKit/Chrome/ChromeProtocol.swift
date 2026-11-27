@@ -48,7 +48,9 @@ public struct TabMetrics: Codable, Sendable, Hashable {
 /// JSON messages exchanged with the extension, discriminated by a `type` field.
 public enum ChromeMessage: Codable, Sendable, Equatable {
     // extension -> app
-    case hello(version: String)
+    /// `browser` is a random per-install id and `browserName` a brand such as "Brave"; both are optional so
+    /// an older extension still works (it is then treated as one anonymous browser).
+    case hello(version: String, browser: String? = nil, browserName: String? = nil)
     case tabs([ChromeTab])
     case metrics(measuredAt: Double, results: [TabMetrics])
     case ping
@@ -57,14 +59,18 @@ public enum ChromeMessage: Codable, Sendable, Equatable {
     case measure
 
     private enum CodingKeys: String, CodingKey {
-        case type, version, tabs, measuredAt, results, tabId
+        case type, version, browser, browserName, tabs, measuredAt, results, tabId
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
-        case "hello": self = .hello(version: try c.decode(String.self, forKey: .version))
+        case "hello":
+            self = .hello(
+                version: try c.decode(String.self, forKey: .version),
+                browser: try c.decodeIfPresent(String.self, forKey: .browser),
+                browserName: try c.decodeIfPresent(String.self, forKey: .browserName))
         case "tabs": self = .tabs(try c.decode([ChromeTab].self, forKey: .tabs))
         case "metrics":
             self = .metrics(
@@ -82,9 +88,11 @@ public enum ChromeMessage: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .hello(let version):
+        case .hello(let version, let browser, let browserName):
             try c.encode("hello", forKey: .type)
             try c.encode(version, forKey: .version)
+            try c.encodeIfPresent(browser, forKey: .browser)
+            try c.encodeIfPresent(browserName, forKey: .browserName)
         case .tabs(let tabs):
             try c.encode("tabs", forKey: .type)
             try c.encode(tabs, forKey: .tabs)

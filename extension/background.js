@@ -6,6 +6,7 @@ const KEEPALIVE_MS = 20_000; // < 30 s, keeps the MV3 service worker alive while
 const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 const BATCH_SIZE = 4;
+const WAKE_ALARM = "reconnect";
 const SAMPLE_GAP_MS = 1_000;
 
 let ws = null;
@@ -17,6 +18,49 @@ let measuring = false;
 function send(message) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
 }
+
+// ---- browser identity -------------------------------------------------------------------
+// Several Chromium browsers can run the extension at once. Each announces a random per-install id (kept in
+// IndexedDB, which needs no extra permission) and its brand, so the app can keep one session per browser.
+
+function idb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("terminator", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("kv");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function installId() {
+  try {
+    const db = await idb();
+    const store = (mode) => db.transaction("kv", mode).objectStore("kv");
+    const existing = await new Promise((resolve, reject) => {
+      const r = store("readonly").get("installId");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    if (existing) return existing;
+    const fresh = crypto.randomUUID();
+    await new Promise((resolve, reject) => {
+      const r = store("readwrite").put(fresh, "installId");
+      r.onsuccess = () => resolve();
+      r.onerror = () => reject(r.error);
+    });
+    return fresh;
+  } catch (_) {
+    return crypto.randomUUID(); // storage unavailable: a fresh id per worker start still works
+  }
+}
+
+function browserName() {
+  const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+  const named = brands.find((b) => !/not.?a.?brand|chromium/i.test(b.brand));
+  return (named || brands[0] || { brand: "Chromium" }).brand;
+}
+
+const identity = installId();
 
 // ---- connection -------------------------------------------------------------------------
 
@@ -32,9 +76,14 @@ function connect() {
     return;
   }
   ws = socket;
-  socket.onopen = () => {
+  socket.onopen = async () => {
     backoff = BACKOFF_MIN_MS;
-    send({ type: "hello", version: chrome.runtime.getManifest().version });
+    send({
+      type: "hello",
+      version: chrome.runtime.getManifest().version,
+      browser: await identity,
+      browserName: browserName(),
+    });
     publishTabs();
     clearInterval(keepaliveTimer);
     keepaliveTimer = setInterval(() => send({ type: "ping" }), KEEPALIVE_MS);
@@ -96,6 +145,17 @@ function publishTabs() {
     }
   }, 150);
 }
+
+// While disconnected nothing keeps the MV3 service worker alive, so Chrome may stop it and the backoff timer
+// above dies with it. An alarm wakes the worker every 30 s (Chrome's minimum) to try again; while connected
+// it does nothing. Listeners are registered at top level so the alarm can wake a stopped worker.
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === WAKE_ALARM) connect();
+});
+chrome.alarms.get(WAKE_ALARM).then((existing) => {
+  if (!existing) chrome.alarms.create(WAKE_ALARM, { periodInMinutes: 0.5 });
+});
+chrome.runtime.onStartup.addListener(connect);
 
 chrome.tabs.onCreated.addListener(publishTabs);
 chrome.tabs.onRemoved.addListener(publishTabs);

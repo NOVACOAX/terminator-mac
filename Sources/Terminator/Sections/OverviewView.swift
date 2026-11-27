@@ -25,7 +25,7 @@ struct OverviewView: View {
         HStack(alignment: .top, spacing: 14) {
             StatTile(
                 title: "Heat", value: model.thermal.label,
-                detail: model.thermal.cpuTemperatureC.map { String(format: "CPU %.0f °C", $0) } ?? "Thermal state",
+                detail: temperatureDetail,
                 tint: thermalColor)
             StatTile(
                 title: "CPU", value: Format.cpu(model.system.cpuPercent),
@@ -36,7 +36,31 @@ struct OverviewView: View {
                 detail: "of \(Format.bytes(model.system.memoryTotal)) · pressure \(model.system.pressure.label.lowercased())",
                 tint: model.system.pressure == .normal ? .blue : .orange,
                 fraction: Double(model.system.memoryUsed) / Double(max(model.system.memoryTotal, 1)))
+            if let gpu = model.gpu {
+                StatTile(
+                    title: "GPU", value: String(format: "%.0f%%", gpu.utilization),
+                    detail: gpuDetail(gpu), tint: gpu.utilization > 80 ? .orange : .blue,
+                    fraction: gpu.utilization / 100)
+            }
         }
+    }
+
+    /// "CPU 82 °C hottest · 70 °C avg": the hottest die sensor is what other monitors show.
+    private var temperatureDetail: String {
+        guard let hottest = model.thermal.cpuTemperatureC else { return "Thermal state" }
+        var text = String(format: "CPU %.0f °C hottest", hottest)
+        if let average = model.thermal.cpuAverageC { text += String(format: " · %.0f °C avg", average) }
+        return text
+    }
+
+    private func gpuDetail(_ gpu: GPUStatus) -> String {
+        var parts: [String] = []
+        if let cores = gpu.cores { parts.append("\(cores) cores") }
+        if let memory = gpu.memoryInUse { parts.append("\(Format.bytes(memory)) in use") }
+        if let renderer = gpu.renderer, let tiler = gpu.tiler {
+            parts.append(String(format: "render %.0f%% · tile %.0f%%", renderer, tiler))
+        }
+        return parts.isEmpty ? (gpu.model ?? "Graphics") : parts.joined(separator: " · ")
     }
 
     private var thermalColor: Color {

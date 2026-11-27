@@ -57,20 +57,20 @@ The first time it opens, Terminator shows a Setup screen. Every step is optional
 </p>
 
 1. **Notifications.** Lets Terminator warn you about a stuck `caffeinate` or sustained heat.
-2. **Command-line tool.** Links `term` and `terminator-awake` into `~/.local/bin` (see [`term`](#the-term-command)). Make sure that folder is on your `PATH`; Setup tells you if it is not.
+2. **Command-line tool.** Copies `term` and `terminator-awake` into `~/Library/Application Support/Terminator/bin` and links them into `~/.local/bin` (see [`term`](#the-term-command)). Claude Code uses the copies, so moving or deleting the app cannot break Claude's commands; a newer app refreshes them when it starts. Make sure `~/.local/bin` is on your `PATH` for Terminal; Setup tells you if it is not.
 3. **Claude Code** (only shown if you use it). See [the Claude Code integration](#claude-code-integration).
 4. **Chrome extension.** See below.
 
 ## The Chrome companion extension
 
-Without the extension Terminator still shows Chrome's processes, but it cannot tell you which tab is which. With it you get tab titles and addresses, a Close button, and on-demand memory and CPU per tab. It works in any Chromium browser (Chrome, Brave, Edge, Arc).
+Without the extension Terminator still shows Chrome's processes, but it cannot tell you which tab is which. With it you get tab titles and addresses, a Close button, and on-demand memory and CPU per tab. It works in any Chromium browser (Chrome, Brave, Edge, Arc), and several can be connected at once: their tabs show up together and **Close** goes to the right browser.
 
-1. In Setup (or Settings) click **Show extension folder**. The extension lives inside the app at `Terminator.app/Contents/Resources/extension`.
+1. In Setup (or Settings) click **Copy folder path** (or **Show in Finder**). Terminator keeps the extension in `~/Library/Application Support/Terminator/Chrome Extension` and updates it when the app updates; reload it in `chrome://extensions` afterwards.
 2. Open `chrome://extensions` (or `brave://extensions`, `edge://extensions`) and turn on **Developer mode**.
-3. Click **Load unpacked** and pick that `extension` folder. Its ID should end in `…dapi`, the same for everyone.
+3. Click **Load unpacked**, press **⌘⇧G**, paste the path and press Return. Its ID should end in `…dapi`, the same for everyone.
 4. Repeat in each browser profile you use. Terminator's Settings shows when the extension is connected.
 
-The extension only asks for `tabs` and `debugger`, has no access to page contents, and talks only to Terminator on your own Mac (`127.0.0.1`). "Measure tabs" briefly attaches the browser's debugger to each tab to read its numbers, so your browser shows its "is debugging this browser" bar for a few seconds. That is expected and only happens when you click Measure. Details are in [`extension/README.md`](extension/README.md).
+The extension only asks for `tabs`, `debugger` and `alarms` (to reconnect after Terminator restarts), has no access to page contents, and talks only to Terminator on your own Mac (`127.0.0.1`). Measuring briefly attaches the browser's debugger to each tab to read its numbers, so your browser shows its "is debugging this browser" bar for a few seconds. That is expected, and only happens while the Chrome section is open (once a minute) or when you click **Measure tabs**. Details are in [`extension/README.md`](extension/README.md).
 
 ## The `term` command
 
@@ -90,10 +90,10 @@ This is optional and off until you turn it on from Setup or Settings. It first s
 
 **What it changes.** It edits `~/.claude/settings.json` (and nothing else of Claude's):
 
-- *Run Claude's commands through `term`* sets `CLAUDE_CODE_SHELL_PREFIX` under `env` to `~/.local/bin/term --claude-prefix`. Every command Claude runs in the desktop app, the VS Code extension or the CLI then shows up live in Runs, grouped by session. Claude gets the same output and exit codes. If you already have your own `CLAUDE_CODE_SHELL_PREFIX`, Terminator leaves it alone and tells you.
-- *Keep my Mac awake while Claude works* adds small hooks (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SessionEnd`) that call `terminator-awake`. Each session gets its own `caffeinate`, tied to that session, which ends when the session ends, when the turn finishes, or after an idle limit (15 minutes by default, adjustable) so an interrupted turn cannot keep your Mac awake forever. Finite background commands (builds, tests) keep it awake until they finish, servers listening on a port do not. If you already have `caffeinate` hooks, Terminator offers to replace them and keeps a backup. Your other hooks are never reordered or changed.
+- *Run Claude's commands through `term`* sets `CLAUDE_CODE_SHELL_PREFIX` under `env` to `~/Library/Application Support/Terminator/bin/term-claude` (a link to `term`; Claude Code needs a prefix without arguments, or its MCP servers cannot start). Every command Claude runs in the desktop app, the VS Code extension or the CLI then shows up live in Runs, grouped by session. Claude gets the same output and exit codes. If you already have your own `CLAUDE_CODE_SHELL_PREFIX`, Terminator leaves it alone and tells you.
+- *Keep my Mac awake while Claude works* adds small hooks (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SessionEnd`) that call `terminator-awake`. Each session gets its own `caffeinate`, tied to that session, which ends when the session ends, when the turn finishes, or after an idle limit (15 minutes by default, adjustable) so an interrupted turn cannot keep your Mac awake forever. Finite background commands (builds, tests) keep it awake until they finish (for at most 4 hours each); servers listening on a port, hooks and MCP servers do not. If you already have `caffeinate` hooks, Terminator offers to replace them and keeps a backup. Your other hooks are never reordered or changed.
 
-**Safety.** The file is backed up next to itself (`settings.json.terminator-backup-<timestamp>`) before every change, your existing content and key order are kept, and Terminator records exactly what it added.
+**Safety.** The file is backed up next to itself (`settings.json.terminator-backup-<timestamp>`) before every change, your existing content and key order are kept, and Terminator records exactly what it added (if that record cannot be saved, the settings are left untouched). Terminator will not turn an option on unless the command-line tool is installed, and if the tools your settings point at go missing it says so and offers **Repair**.
 
 **How to undo.** Untick the options in Setup or Settings. That removes exactly what was added and puts back any hooks it replaced. You can also restore a backup by hand. Do this before uninstalling the app.
 
@@ -109,7 +109,7 @@ Terminator is meant to be light, since an app that diagnoses heat should not cau
 
 1. Turn the Claude Code integration **off** first (Setup or Settings), so your Claude settings are restored.
 2. Quit Terminator from its menu bar item and delete `Terminator.app`.
-3. Remove the links: `rm ~/.local/bin/term ~/.local/bin/terminator-awake` (Setup's **Remove** button does this too).
+3. Remove the links: `rm ~/.local/bin/term ~/.local/bin/terminator-awake` (Setup's **Remove** button does this too, and also deletes the copies once the Claude Code integration is off).
 4. Delete its data: `rm -r ~/Library/Application\ Support/Terminator`.
 5. Remove the companion extension from your browser's extensions page.
 
@@ -139,7 +139,7 @@ Releases are built locally, not in CI. With the hooks enabled, pushing `main` ru
 
 **Why is it unsigned?** Signing and notarising a Mac app needs a paid Apple Developer account. This is a free hobby project, so releases are ad-hoc signed only, which is why macOS asks you to approve it on first open. The source is all here and you can build it yourself.
 
-**Why does Chrome show a "debugging" bar when I click Measure tabs?** Chrome does not offer extensions a way to read per-tab memory and CPU. The only route is its debugger interface, and Chrome flags that with a bar. It appears only while a measurement runs (a few seconds) and only when you click the button.
+**Why does Chrome show a "debugging" bar when I click Measure tabs?** Chrome does not offer extensions a way to read per-tab memory and CPU. The only route is its debugger interface, and Chrome flags that with a bar. It appears only while a measurement runs (a few seconds): once a minute while Terminator's Chrome section is open, or when you click the button.
 
 **Does it run on Intel Macs?** Yes. Releases are universal (Apple silicon and Intel). It needs macOS 15 or later.
 

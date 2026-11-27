@@ -8,7 +8,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var claude = ClaudeIntegrationModel()
-    @State private var cliLinked = CLIInstaller.status().linked
+    @State private var cliInstalled = CLIInstaller.status().installed
     @State private var launchEnabled = SMAppService.mainApp.status == .enabled
     @State private var launchError: String?
     @State private var authorization: UNAuthorizationStatus?
@@ -58,7 +58,7 @@ struct SettingsView: View {
 
                 if claude.isPresent {
                     SwiftUI.Section("Claude Code") {
-                        ClaudeIntegrationPanel(claude: claude, cliLinked: cliLinked)
+                        ClaudeIntegrationPanel(claude: claude, cliInstalled: cliInstalled)
                     }
                 }
 
@@ -77,7 +77,7 @@ struct SettingsView: View {
         }
         .task {
             authorization = await model.notifier.authorizationStatus()
-            cliLinked = CLIInstaller.status().linked
+            cliInstalled = CLIInstaller.status().installed
         }
     }
 
@@ -112,11 +112,13 @@ private struct ExtensionStatus: View {
                 Text("version \(v)").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Show extension folder") { ExtensionFolder.reveal() }
+            Button("Copy folder path") { ExtensionFolder.copyPath() }
+                .disabled(ExtensionFolder.url == nil)
+            Button("Show in Finder") { ExtensionFolder.reveal() }
                 .disabled(ExtensionFolder.url == nil)
         }
         if !chrome.connected {
-            Text("In Chrome: open chrome://extensions, turn on Developer mode, click Load unpacked and pick the folder. Repeat in each browser profile.")
+            Text("In Chrome: open chrome://extensions, turn on Developer mode, click Load unpacked, press ⌘⇧G, paste the folder path and press Return. Repeat in each browser profile.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

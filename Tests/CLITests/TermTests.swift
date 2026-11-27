@@ -13,7 +13,7 @@ struct TermResult {
 
 /// Runs `.build/debug/term` with stdout/stderr captured to files (so any output size is safe).
 func runTerm(
-    _ args: [String], home: URL, env: [String: String] = [:], stdin: Data? = nil
+    _ args: [String], home: URL, env: [String: String] = [:], stdin: Data? = nil, executable: URL? = nil
 ) throws -> TermResult {
     let scratch = FileManager.default.temporaryDirectory
         .appending(path: "term-io-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -24,7 +24,7 @@ func runTerm(
     FileManager.default.createFile(atPath: errURL.path, contents: nil)
 
     let p = Process()
-    p.executableURL = CLIPaths.binary("term")
+    p.executableURL = executable ?? CLIPaths.binary("term")
     p.arguments = args
     var environment = ProcessInfo.processInfo.environment
     environment["TERMINATOR_RUN_ID"] = nil
@@ -189,6 +189,26 @@ func logData(in home: URL, _ r: RunRecord) -> Data {
         #expect(r.out == "ok\n")
         #expect(r.status == 0)
         #expect(r.err.isEmpty)
+    }
+
+    @Test func termClaudeAliasIsThePrefixWithoutAFlag() throws {
+        try withHome { home in
+            // Claude spawns MCP servers as `spawn(prefix, [script])` and runs Bash as `'prefix' 'script'`.
+            let dir = home.deletingLastPathComponent().appending(path: "with space", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let alias = dir.appending(path: "term-claude")
+            try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: CLIPaths.binary("term").path)
+            let r = try runTerm(["echo hi; exit 4"], home: home, env: ["CLAUDE_CODE_SESSION_ID": "s2"], executable: alias)
+            #expect(r.out == "hi\n")
+            #expect(r.status == 4)
+            let recorded = try #require(runs(in: home).first)
+            #expect(recorded.source == .claude)
+            #expect(recorded.sessionId == "s2")
+            // stdin reaches the command (MCP servers talk over it).
+            let echo = try runTerm(["cat"], home: home, stdin: Data("ping\n".utf8), executable: alias)
+            #expect(echo.out == "ping\n")
+            #expect(try runTerm([], home: home, executable: alias).status == 2)
+        }
     }
 
     @Test func claudePrefixRecordsSession() throws {

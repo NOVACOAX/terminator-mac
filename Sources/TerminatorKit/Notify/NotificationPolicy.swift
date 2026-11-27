@@ -12,11 +12,17 @@ public struct Culprit: Sendable, Hashable {
     public let key: String
     public let title: String
     public let action: CulpritAction
+    /// Memory and CPU at the sample this culprit came from. Carried in the value (not looked up later) so a
+    /// view showing it redraws when they change.
+    public let memory: UInt64?
+    public let cpu: Double?
 
-    public init(key: String, title: String, action: CulpritAction) {
+    public init(key: String, title: String, action: CulpritAction, memory: UInt64? = nil, cpu: Double? = nil) {
         self.key = key
         self.title = title
         self.action = action
+        self.memory = memory
+        self.cpu = cpu
     }
 }
 

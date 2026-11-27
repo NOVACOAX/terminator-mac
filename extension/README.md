@@ -2,7 +2,7 @@
 
 A small Manifest V3 extension that lets the Terminator Mac app list, close and measure browser tabs.
 It works in any Chromium browser (Chrome, Brave, Edge, Arc). It has no host permissions and no content
-scripts; it only requests `tabs` and `debugger`.
+scripts; it only requests `tabs`, `debugger` and `alarms`.
 
 ## How it works
 
@@ -12,7 +12,12 @@ scripts; it only requests `tabs` and `debugger`.
 - On `close` it removes that tab. On `measure` it attaches `chrome.debugger` to each http(s) tab (four at a
   time), reads `Performance.getMetrics` twice one second apart (JS heap, DOM nodes, CPU%), and detaches in a
   `finally` block. Discarded tabs and `chrome://` style pages get an error instead of being attached.
+- Several browsers can be connected at once. Each sends a random per-install id (stored in the extension's
+  own IndexedDB, no extra permission) and its brand in `hello`; the app keeps one session per browser and
+  shows all their tabs together.
 - The browser shows its "is debugging this browser" bar only while a measurement is running.
+- If the app is not running, the extension retries with a backoff; an `alarms` alarm also wakes it every 30 s,
+  since the browser stops an idle service worker and its timers with it. While connected the alarm does nothing.
 
 The app only accepts the connection from this extension: the WebSocket upgrade must carry
 `Origin: chrome-extension://gklcaoljioijakmfijegnoeldojflapi`. That ID is fixed by the public `key` in
@@ -25,10 +30,10 @@ was discarded and is not in this repository.
 2. Turn on Developer mode, choose "Load unpacked", and select this `extension/` folder.
 3. Check that the extension ID shown is `gklcaoljioijakmfijegnoeldojflapi`.
 
-## Manual check (maintainer, not yet run)
+## How to verify it works
 
-Run this in a throwaway browser profile first, then in the daily browser. Start the app (or any host that
-runs `ChromeBridge`) so port 47615 is listening.
+Try this in a throwaway browser profile first, then in your daily browser. Start the app so port 47615 is
+listening.
 
 - [ ] The extension loads without errors, and its ID matches the one above.
 - [ ] With the app running, the tab list appears in the app within a second or two; opening, closing,
@@ -45,6 +50,6 @@ runs `ChromeBridge`) so port 47615 is listening.
 - [ ] Closing a tab in the middle of a measurement does not hang it or leave the bar up.
 - [ ] A normal web page cannot talk to the bridge: in a page's DevTools console,
       `new WebSocket("ws://127.0.0.1:47615")` fails (the app rejects its Origin).
-- [ ] Repeat the main steps in a second Chromium browser (for example Brave or Edge).
-
-Record the results in `docs/superpowers/spikes/2026-11-08-findings.md`.
+- [ ] Load the extension in a second Chromium browser (for example Brave or Edge) while the first is still
+      running: tabs from both browsers appear, "Close" closes the tab in the right browser, and neither
+      connection drops the other.

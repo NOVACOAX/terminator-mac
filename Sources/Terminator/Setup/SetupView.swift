@@ -4,16 +4,48 @@ import SwiftUI
 import TerminatorKit
 import UserNotifications
 
+/// The Chrome extension the user loads with "Load unpacked". Finder will not select a file inside an app
+/// package and Chrome's folder picker cannot open one, so the bundled copy is mirrored to a normal folder
+/// (`~/Library/Application Support/Terminator/Chrome Extension`), which also survives moving the app.
 enum ExtensionFolder {
     /// `Contents/Resources/extension` in the app bundle; nil in dev builds that do not include it.
-    static var url: URL? {
+    static var bundled: URL? {
         guard let url = Bundle.main.resourceURL?.appending(path: "extension", directoryHint: .isDirectory),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
 
+    /// Where the user's browsers load the extension from.
+    static var installed: URL { TerminatorPaths.home.appending(path: "Chrome Extension", directoryHint: .isDirectory) }
+
+    /// The folder to load, or nil when this build has no extension.
+    static var url: URL? { bundled == nil ? nil : installed }
+
+    /// Copies the bundled extension to `installed` when it is missing or differs. Returns the folder.
+    @discardableResult
+    static func sync() throws -> URL? {
+        guard let source = bundled else { return nil }
+        try DirectoryMirror.sync(from: source, to: installed)
+        return installed
+    }
+
+    /// App launch: an updated app refreshes a folder the user already loaded (Chrome picks the change up when
+    /// the extension is reloaded). Never creates the folder by itself.
+    static func refreshAtLaunch() {
+        guard FileManager.default.fileExists(atPath: installed.path) else { return }
+        _ = try? sync()
+    }
+
     static func reveal() {
-        if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        guard let url = try? sync() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// For Chrome's "Load unpacked" dialog: press ⌘⇧G there and paste.
+    static func copyPath() {
+        guard let url = try? sync() else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
     }
 }
 
@@ -135,11 +167,11 @@ struct SetupView: View {
     }
 
     private var cliStep: some View {
-        StepCard(number: 2, title: "Command-line tool", state: setup.cli.linked ? .done("Installed") : .todo("Not installed"), setup: setup) {
-            Text("Adds `term` and `terminator-awake` to ~/.local/bin so Terminal and Claude Code can use them.")
+        StepCard(number: 2, title: "Command-line tool", state: setup.cli.complete ? .done("Installed") : .todo("Not installed"), setup: setup) {
+            Text("Installs `term` and `terminator-awake` for Claude Code and links them into ~/.local/bin for Terminal. Claude uses a copy kept in Terminator's own folder, so moving the app later is fine.")
             if !CLIInstaller.isAvailable {
                 Text("Not available in this build of Terminator.").foregroundStyle(.secondary)
-            } else if setup.cli.linked {
+            } else if setup.cli.complete {
                 Button("Remove") { setup.uninstall() }
             } else {
                 Button("Install") { setup.install() }
@@ -169,7 +201,7 @@ struct SetupView: View {
         let on = claude.status.termPrefix == .on || claude.status.keepAwake == .on
         return StepCard(number: 3, title: "Claude Code", state: on ? .done("On") : .todo("Off"), setup: setup) {
             Text("Two optional changes to Claude Code's settings. A backup is made before anything is written.")
-            ClaudeIntegrationPanel(claude: claude, cliLinked: setup.cli.linked)
+            ClaudeIntegrationPanel(claude: claude, cliInstalled: setup.cli.installed)
         }
     }
 
@@ -240,12 +272,14 @@ struct ExtensionInstructions: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("1. Open chrome://extensions in Chrome")
             Text("2. Turn on Developer mode (top right)")
-            Text("3. Click Load unpacked and pick the folder below")
+            Text("3. Click Load unpacked, press ⌘⇧G, paste the folder path and press Return")
             Text("4. Repeat in each browser profile you use")
         }
         .font(.callout)
         HStack {
-            Button("Show extension folder") { ExtensionFolder.reveal() }
+            Button("Copy folder path") { ExtensionFolder.copyPath() }
+                .disabled(ExtensionFolder.url == nil)
+            Button("Show in Finder") { ExtensionFolder.reveal() }
                 .disabled(ExtensionFolder.url == nil)
             if ExtensionFolder.url == nil {
                 Text("Not included in this build.").font(.caption).foregroundStyle(.secondary)

@@ -116,4 +116,13 @@ import Testing
                            lingeringCaffeinates: [(target, "c", 99_999)], settings: noCaf)
         #expect(b.map(\.issueKey) == ["heat"])
     }
+
+    @Test func culpritsWithNewNumbersAreNotEqual() {
+        // Views skip redrawing an equal value; a culprit must change when its memory or CPU does.
+        let target = ProcessTarget(pid: 1, startTime: Date(timeIntervalSince1970: 0))
+        let before = Culprit(key: "p", title: "FeatherweightHelper", action: .kill(target), memory: 394 << 20, cpu: 1)
+        let after = Culprit(key: "p", title: "FeatherweightHelper", action: .kill(target), memory: 1_600 << 20, cpu: 1)
+        #expect(before != after)
+        #expect(before == Culprit(key: "p", title: "FeatherweightHelper", action: .kill(target), memory: 394 << 20, cpu: 1))
+    }
 }

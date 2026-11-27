@@ -7,6 +7,14 @@ import TerminatorKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
+    /// After an app update, refresh the `term` / `terminator-awake` copies Claude's settings point at, so
+    /// they match the new bundle. Never installs copies the user did not ask for.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let installer = CLIInstaller.installer
+        Task.detached(priority: .utility) { installer.refreshIfStale() }
+        ExtensionFolder.refreshAtLaunch()
+    }
+
     /// Opening Terminator again (Finder, `open`, Spotlight) shows the main window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         model.windowRequests += 1

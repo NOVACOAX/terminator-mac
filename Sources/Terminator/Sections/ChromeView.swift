@@ -15,8 +15,8 @@ private struct ChromeContent: View {
 
     var body: some View {
         let procs = model.processes(in: .chrome)
-        let renderers = procs.filter { $0.role == .chromeRenderer }.sorted { $0.footprint > $1.footprint }
-        let itself = procs.filter { $0.role != .chromeRenderer }.sorted { $0.footprint > $1.footprint }
+        let renderers = model.ordered(procs.filter { $0.role == .chromeRenderer })
+        let itself = model.ordered(procs.filter { $0.role != .chromeRenderer })
         SectionScaffold(
             title: model.sidebarTitle(.chrome),
             subtitle: procs.isEmpty ? nil : "\(Format.bytes(procs.totalFootprint)) in \(procs.count) processes · CPU \(Format.cpu(procs.totalCPU))"
@@ -33,6 +33,7 @@ private struct ChromeContent: View {
             if procs.isEmpty && chrome.tabs.isEmpty {
                 EmptyState(symbol: "globe", title: "\(model.sidebarTitle(.chrome)) is not running")
             } else {
+                ColumnHeader()
                 List {
                     if !chrome.connected {
                         banner
@@ -40,10 +41,10 @@ private struct ChromeContent: View {
                     if chrome.connected {
                         SwiftUI.Section {
                             ForEach(sortedTabs) { tab in
-                                TabRow(tab: tab, metrics: chrome.metrics[tab.id])
+                                TabRow(tab: tab, metrics: chrome.metrics[tab.id], measuring: chrome.measuring)
                             }
                         } header: {
-                            GroupHeader(title: "Tabs", subtitle: "\(chrome.tabs.count) open")
+                            GroupHeader(title: "Tabs", subtitle: "\(chrome.tabs.count) open · memory is each page's JavaScript heap")
                         }
                     }
                     if !chrome.connected && !renderers.isEmpty {
@@ -64,6 +65,16 @@ private struct ChromeContent: View {
                 .listStyle(.inset)
             }
         }
+        .environment(\.actionColumnWidth, 96)
+        // Tab memory and CPU come from the extension's on-demand measurement: run it while this section is on
+        // screen (now, then every minute) instead of waiting for the button. SwiftUI cancels it on leaving.
+        .task(id: chrome.connected) {
+            guard chrome.connected else { return }
+            while !Task.isCancelled {
+                if chrome.measuredAt.map({ Date().timeIntervalSince($0) > 50 }) ?? true { chrome.measure() }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
     }
 
     private var banner: some View {
@@ -77,12 +88,17 @@ private struct ChromeContent: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
     }
 
-    /// Measured tabs first, biggest heap first; unmeasured keep the browser's order.
+    /// Measured tabs first, largest first by the chosen column; unmeasured keep the browser's order.
     private var sortedTabs: [ChromeTab] {
         let metrics = chrome.metrics
         guard !metrics.isEmpty else { return chrome.tabs }
+        let byCPU = model.settings.sortBy == .cpu
+        func key(_ m: TabMetrics?) -> Double? {
+            guard let m else { return nil }
+            return byCPU ? m.cpuPercent : m.jsHeapBytes.map(Double.init)
+        }
         return chrome.tabs.enumerated().sorted { a, b in
-            let ha = metrics[a.element.id]?.jsHeapBytes, hb = metrics[b.element.id]?.jsHeapBytes
+            let ha = key(metrics[a.element.id]), hb = key(metrics[b.element.id])
             switch (ha, hb) {
             case (let x?, let y?): return x != y ? x > y : a.offset < b.offset
             case (_?, nil): return true
@@ -97,9 +113,11 @@ private struct TabRow: View {
     @Environment(AppModel.self) private var model
     let tab: ChromeTab
     let metrics: TabMetrics?
+    var measuring = false
 
     var body: some View {
         var notes = [Format.domain(tab.url)]
+        if metrics == nil && measuring { notes.append("measuring…") }
         if tab.audible { notes.append("playing audio") }
         if tab.discarded { notes.append("asleep") }
         if let error = metrics?.error { notes.append(error) }

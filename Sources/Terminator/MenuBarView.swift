@@ -100,9 +100,13 @@ struct MenuBarView: View {
             Text("Heat: \(model.thermal.label)").font(.headline)
             if let t = model.thermal.cpuTemperatureC {
                 Text(String(format: "%.0f °C", t)).foregroundStyle(.secondary)
+                    .help(model.thermal.cpuAverageC.map { String(format: "Hottest CPU sensor. Average of all CPU sensors: %.0f °C", $0) } ?? "Hottest CPU sensor")
             }
             Spacer()
             Text("CPU \(Format.cpu(model.system.cpuPercent))").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            if let gpu = model.gpu {
+                Text(String(format: "GPU %.0f%%", gpu.utilization)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
         }
     }
 
@@ -140,12 +144,12 @@ private struct CulpritRow: View {
         }
     }
 
+    /// From the culprit itself, never from `processIndex`: that index is not observed, so a row reading it
+    /// would keep showing the numbers from when it first appeared.
     private var detail: String? {
-        switch culprit.action {
-        case .kill(let t):
-            model.processIndex[t.pid].map { "\(Format.bytes($0.footprint)) · CPU \(Format.cpu($0.cpu))" }
-        default: nil
-        }
+        if case .endCaffeinate = culprit.action { return nil }
+        let parts = [culprit.memory.map(Format.bytes), culprit.cpu.map { "CPU \(Format.cpu($0))" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

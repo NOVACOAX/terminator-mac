@@ -95,7 +95,15 @@ private final class AwakeSandbox: @unchecked Sendable {
 
     func running(_ pid: Int32) -> Bool { ProcessTree.isRunning(pid: pid) }
 
-    func holdsAssertion(_ pid: Int32) -> Bool { PowerAssertions.read().contains { $0.pid == pid } }
+    /// `caffeinate` can be running a moment before macOS lists its assertion, so poll briefly.
+    func holdsAssertion(_ pid: Int32, within seconds: Double = 2) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            if PowerAssertions.read().contains(where: { $0.pid == pid }) { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < deadline
+        return false
+    }
 
     func addRun(childPid: Int32?, termPid: Int32? = nil) throws -> RunRecord {
         let record = RunRecord(
@@ -285,11 +293,18 @@ private func withAwake<T>(idleMinutes: Double = 0.05, _ body: (AwakeSandbox) thr
         try withAwake { sb in
             let settings = sb.base.appending(path: "settings.json")
             try #"{"model":"opus"}"#.appending("\n").write(to: settings, atomically: true, encoding: .utf8)
+            // install refuses to point Claude at binaries that are not there, so give it executable stubs.
+            let bin = sb.base.appending(path: "bin", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            for tool in ["term-claude", "terminator-awake"] {
+                try Data("#!/bin/sh\n".utf8).write(to: bin.appending(path: tool))
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appending(path: tool).path)
+            }
             func run(_ args: [String]) throws -> (Int32, String) {
                 let p = Process()
                 p.executableURL = CLIPaths.binary("terminator-awake")
                 p.arguments = ["integration"] + args + [
-                    "--settings", settings.path, "--bin-dir", "/Users/someone/.local/bin",
+                    "--settings", settings.path, "--bin-dir", bin.path,
                     "--state", sb.base.appending(path: "int.json").path,
                 ]
                 let out = Pipe()

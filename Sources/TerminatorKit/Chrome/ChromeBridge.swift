@@ -31,16 +31,40 @@ public final class ChromeBridge: ObservableObject {
     @Published public private(set) var listening = false
     /// The port actually bound (differs from the requested one only when `port` was 0).
     @Published public private(set) var boundPort: UInt16?
-    /// Extension version from its last `hello`.
+    /// Extension version from the first connected browser's last `hello`.
     @Published public private(set) var extensionVersion: String?
+    /// Names of the connected browsers (from `hello`), in connection-slot order.
+    @Published public private(set) var browserNames: [String] = []
 
     private let requestedPort: UInt16
     private let queue = DispatchQueue(label: "terminator.chrome-bridge")
     private var listener: NWListener?
-    private var connection: NWConnection?
     private var nextConnectionId = 0
-    private var activeId: Int?
     private var pending: [Int: NWConnection] = [:]
+    /// One session per connected browser, keyed by connection id.
+    private var sessions: [Int: Session] = [:]
+    /// Stable slot per browser id, so a browser keeps its tab-id namespace across reconnects.
+    private var slots: [String: Int] = [:]
+
+    /// State of one connected browser. Public tab ids are `slot << 32 | rawTabId` (slot 0, the first
+    /// browser, keeps the raw ids), so tabs from several browsers never collide and `close` can be
+    /// routed to the browser that owns the tab.
+    private struct Session {
+        var connection: NWConnection
+        var browserId: String
+        var browserName: String?
+        var slot: Int
+        var version: String?
+        var tabs: [ChromeTab] = []
+        var metrics: [Int: TabMetrics] = [:]
+        var measuredAt: Date?
+        var measuring = false
+    }
+
+    nonisolated static func composedId(slot: Int, tabId: Int) -> Int { slot << 32 | (tabId & 0xFFFF_FFFF) }
+    nonisolated static func split(_ id: Int) -> (slot: Int, tabId: Int) { (id >> 32, id & 0xFFFF_FFFF) }
+    /// Browser id used by an extension that does not send one (all such connections are "the same browser").
+    nonisolated static let anonymousBrowser = "anonymous"
     private var started = false
     private var retryTask: Task<Void, Never>?
     private var measureTimeoutTask: Task<Void, Never>?
@@ -68,20 +92,32 @@ public final class ChromeBridge: ObservableObject {
         dropConnection()
     }
 
+    /// Closes a tab by its (namespaced) id, on the browser that owns it.
     public func close(tabId: Int) {
-        send(.close(tabId: tabId))
+        let (slot, raw) = Self.split(tabId)
+        guard let session = sessions.values.first(where: { $0.slot == slot }) else { return }
+        send(.close(tabId: raw), to: session.connection)
     }
 
+    /// Asks every connected browser to measure its tabs.
     public func measure() {
         guard connected, !measuring else { return }
-        measuring = true
-        send(.measure)
+        for id in sessions.keys { sessions[id]?.measuring = true }
+        for session in sessions.values { send(.measure, to: session.connection) }
+        publish()
         measureTimeoutTask?.cancel()
         measureTimeoutTask = Task { [weak self] in
             try? await Task.sleep(for: ChromeBridge.measureTimeout)
             guard !Task.isCancelled else { return }
-            self?.measuring = false
+            self?.endMeasuring()
         }
+    }
+
+    private func endMeasuring() {
+        for id in sessions.keys { sessions[id]?.measuring = false }
+        measureTimeoutTask?.cancel()
+        measureTimeoutTask = nil
+        publish()
     }
 
     // MARK: Origin check
@@ -203,28 +239,53 @@ public final class ChromeBridge: ObservableObject {
 
     private func connectionEnded(_ id: Int) {
         pending.removeValue(forKey: id)?.cancel()
-        if id == activeId { dropActive() }
-    }
-
-    private func dropActive() {
-        connection?.stateUpdateHandler = nil
-        connection?.cancel()
-        connection = nil
-        activeId = nil
-        connected = false
-        tabs = []
-        metrics = [:]
-        measuredAt = nil
-        measuring = false
-        extensionVersion = nil
-        measureTimeoutTask?.cancel()
-        measureTimeoutTask = nil
+        if let session = sessions.removeValue(forKey: id) {
+            session.connection.stateUpdateHandler = nil
+            session.connection.cancel()
+            publish()
+        }
     }
 
     private func dropConnection() {
         for (_, c) in pending { c.cancel() }
         pending = [:]
-        dropActive()
+        for (_, session) in sessions {
+            session.connection.stateUpdateHandler = nil
+            session.connection.cancel()
+        }
+        sessions = [:]
+        publish()
+    }
+
+    /// Recomputes the published, aggregated state from all sessions.
+    private func publish() {
+        let ordered = sessions.values.sorted { $0.slot < $1.slot }
+        connected = !ordered.isEmpty
+        tabs = ordered.flatMap { session in
+            session.tabs.map {
+                ChromeTab(
+                    id: Self.composedId(slot: session.slot, tabId: $0.id), windowId: $0.windowId, title: $0.title,
+                    url: $0.url, active: $0.active, audible: $0.audible, discarded: $0.discarded)
+            }
+        }
+        var merged: [Int: TabMetrics] = [:]
+        for session in ordered {
+            for (raw, m) in session.metrics {
+                let id = Self.composedId(slot: session.slot, tabId: raw)
+                merged[id] = TabMetrics(
+                    tabId: id, jsHeapBytes: m.jsHeapBytes, cpuPercent: m.cpuPercent, domNodes: m.domNodes,
+                    error: m.error)
+            }
+        }
+        metrics = merged
+        measuredAt = ordered.compactMap(\.measuredAt).max()
+        measuring = ordered.contains { $0.measuring }
+        extensionVersion = ordered.first?.version
+        browserNames = ordered.compactMap(\.browserName)
+        if !measuring {
+            measureTimeoutTask?.cancel()
+            measureTimeoutTask = nil
+        }
     }
 
     nonisolated private static func run(
@@ -269,35 +330,57 @@ public final class ChromeBridge: ObservableObject {
 
     private func received(_ data: Data, from id: Int) {
         guard let message = try? JSONDecoder().decode(ChromeMessage.self, from: data) else { return }
-        if id != activeId {
-            // First valid message from a pending connection: it becomes the active one, and a
-            // newer extension session replaces the older.
+        if sessions[id] == nil {
+            // First valid message from a pending connection: it becomes a session. A browser that
+            // reconnects (same browser id) replaces its own older session; other browsers coexist.
             guard let promoted = pending.removeValue(forKey: id) else { return }
-            dropActive()
-            connection = promoted
-            activeId = id
-            connected = true
+            var browserId = Self.anonymousBrowser
+            if case .hello(_, let announced?, _) = message, !announced.isEmpty { browserId = announced }
+            sessions[id] = Session(connection: promoted, browserId: browserId, slot: slot(for: browserId))
+            dropOtherSessions(ofBrowser: browserId, keeping: id)
         }
         switch message {
-        case .hello(let version):
-            extensionVersion = version
+        case .hello(let version, let browser, let browserName):
+            sessions[id]?.version = version
+            sessions[id]?.browserName = browserName
+            if let browser, !browser.isEmpty, browser != sessions[id]?.browserId {
+                // A hello after other traffic names the browser late: re-key and dedupe.
+                sessions[id]?.browserId = browser
+                sessions[id]?.slot = slot(for: browser)
+                dropOtherSessions(ofBrowser: browser, keeping: id)
+            }
         case .tabs(let newTabs):
-            tabs = newTabs
             let live = Set(newTabs.map(\.id))
-            metrics = metrics.filter { live.contains($0.key) }
+            let kept = (sessions[id]?.metrics ?? [:]).filter { live.contains($0.key) }
+            sessions[id]?.tabs = newTabs
+            sessions[id]?.metrics = kept
         case .metrics(let at, let results):
-            metrics = Dictionary(results.map { ($0.tabId, $0) }, uniquingKeysWith: { _, last in last })
-            measuredAt = Date(timeIntervalSince1970: at / 1000)  // JS Date.now() is milliseconds
-            measuring = false
-            measureTimeoutTask?.cancel()
-            measureTimeoutTask = nil
+            sessions[id]?.metrics = Dictionary(results.map { ($0.tabId, $0) }, uniquingKeysWith: { _, last in last })
+            sessions[id]?.measuredAt = Date(timeIntervalSince1970: at / 1000)  // JS Date.now() is milliseconds
+            sessions[id]?.measuring = false
         case .ping, .close, .measure:
             break
         }
+        publish()
     }
 
-    private func send(_ message: ChromeMessage) {
-        guard let connection, let data = try? JSONEncoder().encode(message) else { return }
+    private func slot(for browserId: String) -> Int {
+        if let existing = slots[browserId] { return existing }
+        let next = (slots.values.max() ?? -1) + 1
+        slots[browserId] = next
+        return next
+    }
+
+    private func dropOtherSessions(ofBrowser browserId: String, keeping keep: Int) {
+        for (other, session) in sessions where other != keep && session.browserId == browserId {
+            session.connection.stateUpdateHandler = nil
+            session.connection.cancel()
+            sessions[other] = nil
+        }
+    }
+
+    private func send(_ message: ChromeMessage, to connection: NWConnection) {
+        guard let data = try? JSONEncoder().encode(message) else { return }
         let meta = NWProtocolWebSocket.Metadata(opcode: .text)
         let context = NWConnection.ContentContext(identifier: "text", metadata: [meta])
         connection.send(

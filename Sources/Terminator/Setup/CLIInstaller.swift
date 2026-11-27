@@ -1,74 +1,67 @@
 import Foundation
 import TerminatorKit
 
-/// Links the `term` and `terminator-awake` helpers from the app bundle into `~/.local/bin`.
-/// Shell profiles are never edited: `pathHint` is shown for the user to copy.
+/// The app side of installing `term` and `terminator-awake`: stable copies in
+/// `~/Library/Application Support/Terminator/bin` (what Claude's settings point at, so moving or deleting the
+/// app never breaks Claude) plus convenience links in `~/.local/bin` for Terminal. The file work lives in
+/// `BinaryInstaller`. Shell profiles are never edited: `pathHint` is shown for the user to copy.
 enum CLIInstaller {
-    static let tools = ["term", "terminator-awake"]
-
-    enum InstallError: Error, CustomStringConvertible {
-        case notAvailable
-        case blocked(String)
-
-        var description: String {
-            switch self {
-            case .notAvailable: "The command-line tools are not available in this build of Terminator."
-            case .blocked(let path): "\(path) already exists and is not a link made by Terminator, so it was left alone."
-            }
-        }
+    static var installer: BinaryInstaller {
+        BinaryInstaller(
+            helpersDir: Bundle.main.bundleURL.appending(path: "Contents/Helpers", directoryHint: .isDirectory),
+            stableDir: ClaudeIntegration.defaultBinDir,
+            userBinDir: URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".local/bin", directoryHint: .isDirectory))
     }
-
-    static var binDir: URL { ClaudeIntegration.defaultBinDir }
-    static var helpersDir: URL { Bundle.main.bundleURL.appending(path: "Contents/Helpers", directoryHint: .isDirectory) }
 
     /// The helpers exist in this bundle (dev builds may not have them).
-    static var isAvailable: Bool {
-        tools.allSatisfy { FileManager.default.isExecutableFile(atPath: helpersDir.appending(path: $0).path) }
-    }
+    static var isAvailable: Bool { installer.bundleHasHelpers }
 
     static let pathHint = #"export PATH="$HOME/.local/bin:$PATH""#
 
+    struct Status: Equatable {
+        /// The stable copies exist and run: enough for Claude Code.
+        var installed: Bool
+        /// The `~/.local/bin` links point at the copies: what Terminal needs.
+        var linked: Bool
+        var binDirOnPath: Bool
+        var complete: Bool { installed && linked }
+    }
+
     /// - Parameter path: the PATH to test against; defaults to this process's, which for an app
     ///   launched from Finder is not the user's shell PATH (see `loginShellPath`).
-    static func status(path: String? = nil) -> (linked: Bool, binDirOnPath: Bool) {
-        let fm = FileManager.default
-        let linked = tools.allSatisfy { tool in
-            let link = binDir.appending(path: tool).path
-            guard let dest = try? fm.destinationOfSymbolicLink(atPath: link) else { return false }
-            return fm.isExecutableFile(atPath: dest) && dest == helpersDir.appending(path: tool).path
-        }
+    static func status(path: String? = nil) -> Status {
+        let installer = installer
         let entries = (path ?? ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        let wanted = [binDir.path, "$HOME/.local/bin", "~/.local/bin"]
-        return (linked, entries.contains { wanted.contains($0) })
+        let wanted = [installer.userBinDir.path, "$HOME/.local/bin", "~/.local/bin"]
+        return Status(
+            installed: installer.copiesInstalled, linked: installer.linked,
+            binDirOnPath: entries.contains { wanted.contains($0) })
     }
 
     static func install() throws {
-        guard isAvailable else { throw InstallError.notAvailable }
-        let fm = FileManager.default
-        try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
-        for tool in tools {
-            let link = binDir.appending(path: tool)
-            let target = helpersDir.appending(path: tool).path
-            if let existing = try? fm.destinationOfSymbolicLink(atPath: link.path) {
-                if existing == target { continue }
-                // A link from another copy of Terminator (the app moved): replace it.
-                guard existing.hasSuffix("/Contents/Helpers/\(tool)") else { throw InstallError.blocked(link.path) }
-                try fm.removeItem(at: link)
-            } else if fm.fileExists(atPath: link.path) {
-                throw InstallError.blocked(link.path)
-            }
-            try fm.createSymbolicLink(atPath: link.path, withDestinationPath: target)
-        }
+        let installer = installer
+        try installer.installCopies()
+        try installer.link()
     }
 
-    /// Removes only links that point into a Terminator bundle.
-    static func uninstall() {
-        let fm = FileManager.default
-        for tool in tools {
-            let link = binDir.appending(path: tool).path
-            if let dest = try? fm.destinationOfSymbolicLink(atPath: link), dest.hasSuffix("/Contents/Helpers/\(tool)") {
-                try? fm.removeItem(atPath: link)
-            }
+    /// Rewrites the stable copies from this bundle (used when Claude's settings point at copies that are gone).
+    static func repair() throws {
+        try installer.installCopies()
+    }
+
+    /// App launch: an updated app refreshes copies the user installed earlier; never installs by itself.
+    static func refreshAtLaunch() {
+        installer.refreshIfStale()
+    }
+
+    /// Removes the `~/.local/bin` links. The copies are deleted too unless Claude's settings still use them,
+    /// in which case deleting them would break Claude's Bash tool or hooks.
+    static func uninstall(claude: ClaudeIntegration = ClaudeIntegration()) {
+        let installer = installer
+        installer.unlink()
+        let status = claude.status()
+        if status.termPrefix != .on && status.keepAwake != .on && status.problem == nil {
+            installer.removeCopies()
         }
     }
 

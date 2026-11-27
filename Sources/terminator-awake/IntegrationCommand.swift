@@ -1,7 +1,7 @@
 import Foundation
 import TerminatorKit
 
-/// `terminator-awake integration <status|preview|install|uninstall> [flags]`. Returns the exit code.
+/// `terminator-awake integration <status|preview|install|uninstall|repair> [flags]`. Returns the exit code.
 func runIntegration(_ args: [String]) -> Int32 {
     var args = args[...]
     guard let action = args.popFirst() else { return usage() }
@@ -42,6 +42,12 @@ func runIntegration(_ args: [String]) -> Int32 {
             print("keep-awake: \(describe(status.keepAwake))")
             print("caffeinate hooks: \(status.caffeinateHooks.count)")
             for hook in status.caffeinateHooks { print("  \(hook.event): \(hook.command)") }
+            for path in status.brokenBinaries { print("missing: \(path)") }
+            if status.pointsElsewhere { print("outdated location: run `terminator-awake integration repair`") }
+            return 0
+        case "repair":
+            let backup = try integration.repoint()
+            print(backup.map { "Done. Backup: \($0.path)" } ?? "No changes needed.")
             return 0
         case "preview", "install":
             let change = ClaudeIntegration.Change(
@@ -70,7 +76,7 @@ func runIntegration(_ args: [String]) -> Int32 {
 
 private func usage() -> Int32 {
     fputs("""
-    usage: terminator-awake integration <status|preview|install|uninstall> [--term] [--keep-awake]
+    usage: terminator-awake integration <status|preview|install|uninstall|repair> [--term] [--keep-awake]
            [--replace-caffeinate-hooks] [--settings PATH] [--bin-dir PATH] [--state PATH]
 
     """, stderr)

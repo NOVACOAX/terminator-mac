@@ -6,6 +6,10 @@ public enum ClaudeIntegrationError: Error, Equatable, Sendable, CustomStringConv
     case unreadableSettings(String)
     case unexpectedShape(String)
     case replaceNeedsKeepAwake
+    /// The `term` / `terminator-awake` binary the setting would point at is missing or not executable.
+    case missingBinary(String)
+    /// The bookkeeping that makes "off" undo exactly our edit could not be saved, so nothing was changed.
+    case cannotSaveRecord(String)
 
     public var description: String {
         switch self {
@@ -13,6 +17,8 @@ public enum ClaudeIntegrationError: Error, Equatable, Sendable, CustomStringConv
         case .unreadableSettings(let why): "Cannot read the Claude settings file: \(why)"
         case .unexpectedShape(let what): "Unexpected structure in the Claude settings file: \(what)"
         case .replaceNeedsKeepAwake: "Replacing caffeinate hooks only makes sense together with keep-awake"
+        case .missingBinary(let path): "\(path) is missing or not executable. Install or repair the command-line tools first."
+        case .cannotSaveRecord(let why): "Could not save the undo record, so the Claude settings were not changed: \(why)"
         }
     }
 }
@@ -39,6 +45,12 @@ public struct ClaudeIntegration: Sendable {
         public var caffeinateHooks: [FoundHook]
         /// Set when the settings file exists but cannot be parsed.
         public var problem: String?
+        /// Binaries that our prefix or hooks in the settings point at but that are missing or not
+        /// executable. While any exist, Claude's Bash tool (prefix) or hooks fail, so the app offers a repair.
+        public var brokenBinaries: [String] = []
+        /// Our prefix or hooks point somewhere other than `binDir` (an older build used `~/.local/bin`);
+        /// `repoint()` fixes that.
+        public var pointsElsewhere = false
     }
 
     public struct Change: Equatable, Sendable {
@@ -65,22 +77,28 @@ public struct ClaudeIntegration: Sendable {
         return URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".claude/settings.json")
     }
 
-    /// `$TERMINATOR_BIN_DIR` if set (for testing), else `~/.local/bin`.
+    /// `$TERMINATOR_BIN_DIR` if set (for testing), else the stable copy directory
+    /// `~/Library/Application Support/Terminator/bin` (`TerminatorPaths.binDir`). Settings never point
+    /// into the `.app`, so moving or deleting the app cannot break Claude's Bash tool.
     public static var defaultBinDir: URL {
         if let override = ProcessInfo.processInfo.environment["TERMINATOR_BIN_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
-        return URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".local/bin", directoryHint: .isDirectory)
+        return TerminatorPaths.binDir
     }
+
+    let isExecutable: @Sendable (String) -> Bool
 
     public init(
         settingsURL: URL = ClaudeIntegration.defaultSettingsURL,
         binDir: URL = ClaudeIntegration.defaultBinDir,
-        stateURL: URL = TerminatorPaths.home.appending(path: "claude-integration.json")
+        stateURL: URL = TerminatorPaths.home.appending(path: "claude-integration.json"),
+        isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) {
         self.settingsURL = settingsURL
         self.binDir = binDir
         self.stateURL = stateURL
+        self.isExecutable = isExecutable
     }
 
     // MARK: - Public API
@@ -92,10 +110,94 @@ public struct ClaudeIntegration: Sendable {
         }
         return Status(
             termPrefix: termState(doc.root), keepAwake: keepAwakeState(doc.root),
-            caffeinateHooks: foundCaffeinateHooks(doc.root), problem: nil)
+            caffeinateHooks: foundCaffeinateHooks(doc.root), problem: nil,
+            brokenBinaries: brokenBinaries(doc.root), pointsElsewhere: repointed(doc.root) != doc.root)
+    }
+
+    /// Rewrites our prefix and hooks that point at another location (for example `~/.local/bin`, used by
+    /// older builds) to `binDir`, after a backup. Nothing else changes and the undo record stays valid,
+    /// since no hook moves. Returns the backup's URL, or nil when nothing needed rewriting.
+    @discardableResult
+    public func repoint() throws -> URL? {
+        let doc = try load()
+        let newRoot = repointed(doc.root)
+        guard newRoot != doc.root else { return nil }
+        for tool in ["term-claude", "terminator-awake"] {
+            let path = binDir.appending(path: tool).path
+            guard isExecutable(path) else { throw ClaudeIntegrationError.missingBinary(path) }
+        }
+        let target = settingsURL.resolvingSymlinksInPath()
+        let fm = FileManager.default
+        let backup = backupURL(for: target)
+        let permissions = (try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions] as? NSNumber
+        try fm.copyItem(at: target, to: backup)
+        try Data(render(newRoot, doc).utf8).write(to: target, options: .atomic)
+        if let permissions { try? fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path) }
+        return backup
+    }
+
+    /// `root` with our prefix and hook commands pointing at `binDir`.
+    private func repointed(_ original: JSONValue) -> JSONValue {
+        var root = original
+        if termState(root) == .on, root["env"]?[Self.prefixKey]?.stringValue != prefixValue, var env = root["env"] {
+            env.setValue(.string(prefixValue), forKey: Self.prefixKey)
+            root.setValue(env, forKey: "env")
+        }
+        guard var rootPairs = root.objectPairs, let hi = rootPairs.firstIndex(where: { $0.0 == "hooks" }),
+              var events = rootPairs[hi].1.objectPairs else { return root }
+        var changed = false
+        for ei in events.indices {
+            guard var groups = events[ei].1.arrayElements else { continue }
+            for g in groups.indices {
+                guard var groupPairs = groups[g].objectPairs,
+                      let hk = groupPairs.firstIndex(where: { $0.0 == "hooks" }),
+                      var hooks = groupPairs[hk].1.arrayElements else { continue }
+                for h in hooks.indices {
+                    guard let command = hooks[h]["command"]?.stringValue, let parsed = Self.parseOurs(command) else { continue }
+                    let wanted = hookCommand(parsed.arg)
+                    guard command != wanted else { continue }
+                    hooks[h].setValue(.string(wanted), forKey: "command")
+                    changed = true
+                }
+                groupPairs[hk].1 = .array(hooks)
+                groups[g] = .object(groupPairs)
+            }
+            events[ei].1 = .array(groups)
+        }
+        guard changed else { return root }
+        rootPairs[hi].1 = .object(events)
+        return .object(rootPairs)
+    }
+
+    /// Our prefix and hooks that point at something that no longer runs.
+    private func brokenBinaries(_ root: JSONValue) -> [String] {
+        var paths: [String] = []
+        if let s = root["env"]?[Self.prefixKey]?.stringValue, let exe = Self.parsePrefix(s) {
+            paths.append(exe)
+        }
+        for (event, _) in root["hooks"]?.objectPairs ?? [] {
+            for command in commands(in: root, event: event) {
+                if let parsed = Self.parseOurs(command) { paths.append(parsed.exe) }
+            }
+        }
+        var seen = Set<String>()
+        return paths.filter { seen.insert($0).inserted && !isExecutable($0) }
+    }
+
+    /// Refuses to point Claude at a binary that is not there.
+    private func requireBinaries(for change: Change) throws {
+        if change.enableTerm == true {
+            let path = binDir.appending(path: "term-claude").path
+            guard isExecutable(path) else { throw ClaudeIntegrationError.missingBinary(path) }
+        }
+        if change.enableKeepAwake == true {
+            let path = binDir.appending(path: "terminator-awake").path
+            guard isExecutable(path) else { throw ClaudeIntegrationError.missingBinary(path) }
+        }
     }
 
     public func preview(_ change: Change) throws -> (before: String, after: String) {
+        try requireBinaries(for: change)
         let doc = try load()
         var record = loadRecords()[recordKey] ?? Record()
         let newRoot = try plan(change, root: doc.root, record: &record)
@@ -107,6 +209,7 @@ public struct ClaudeIntegration: Sendable {
     /// settings file did not exist there is nothing to back up and the (absent) backup path is returned.
     @discardableResult
     public func apply(_ change: Change) throws -> URL {
+        try requireBinaries(for: change)
         let doc = try load()
         var records = loadRecords()
         var record = records[recordKey] ?? Record()
@@ -122,11 +225,21 @@ public struct ClaudeIntegration: Sendable {
             try fm.copyItem(at: target, to: backup)
         }
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(render(newRoot, doc).utf8).write(to: target, options: .atomic)
-        if let permissions { try? fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path) }
 
+        // The record is what lets "off" undo exactly this edit: save it BEFORE touching the settings, and
+        // give up (settings untouched) if it cannot be saved.
+        let previousRecords = records
         records[recordKey] = record.isEmpty ? nil : record
-        saveRecords(records)
+        do { try saveRecords(records) } catch {
+            throw ClaudeIntegrationError.cannotSaveRecord("\(error)")
+        }
+        do {
+            try Data(render(newRoot, doc).utf8).write(to: target, options: .atomic)
+        } catch {
+            try? saveRecords(previousRecords)  // the settings did not change, so neither should the record
+            throw error
+        }
+        if let permissions { try? fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path) }
         return backup
     }
 
@@ -140,7 +253,24 @@ public struct ClaudeIntegration: Sendable {
         ("SessionEnd", "end", nil),
     ]
 
-    private var prefixValue: String { binDir.appending(path: "term").path + " --claude-prefix" }
+    /// A bare path to `term-claude`, no flag and no quotes. Claude Code launches MCP servers by spawning the
+    /// whole prefix as one program, and for Bash it quotes the program part itself, so a flag breaks every MCP
+    /// server and quotes become part of the file name. A space in the path ("Application Support") is fine.
+    private var prefixValue: String { binDir.appending(path: "term-claude").path }
+
+    /// The executable of one of our prefix values: `<path>/term-claude`, or the older `<path>/term
+    /// --claude-prefix` (also with a single-quoted path), which Repair rewrites. Nil for anything else.
+    static func parsePrefix(_ value: String) -> String? {
+        var exe = value.trimmingCharacters(in: .whitespaces)
+        var name = "term-claude"
+        let suffix = " --claude-prefix"
+        if exe.hasSuffix(suffix) {
+            exe = String(exe.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+            name = "term"
+        }
+        if exe.count >= 2, exe.hasPrefix("'"), exe.hasSuffix("'") { exe = String(exe.dropFirst().dropLast()) }
+        return exe.hasPrefix("/") && exe.split(separator: "/").last.map(String.init) == name ? exe : nil
+    }
 
     private func hookCommand(_ sub: String) -> String {
         Self.shellQuoted(binDir.appending(path: "terminator-awake").path) + " " + sub
@@ -152,8 +282,8 @@ public struct ClaudeIntegration: Sendable {
         return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// True for `<anything>/terminator-awake [sub]` (path possibly single-quoted).
-    private static func isOurs(_ command: String, sub: String? = nil) -> Bool {
+    /// Splits `<path>/terminator-awake <arg>` (path possibly single-quoted); nil for anything else.
+    static func parseOurs(_ command: String) -> (exe: String, arg: String)? {
         let text = command.trimmingCharacters(in: .whitespaces)
         var exe: Substring
         var rest: Substring
@@ -164,9 +294,16 @@ public struct ClaudeIntegration: Sendable {
             exe = text.prefix { !$0.isWhitespace }
             rest = text.dropFirst(exe.count)
         }
-        guard exe.split(separator: "/").last == "terminator-awake" else { return false }
+        guard exe.split(separator: "/").last == "terminator-awake" else { return nil }
         let arg = rest.trimmingCharacters(in: .whitespaces)
-        return sub.map { arg == $0 } ?? ["prompt", "activity", "stop", "end"].contains(arg)
+        guard ["prompt", "activity", "stop", "end"].contains(arg) else { return nil }
+        return (String(exe), arg)
+    }
+
+    /// True for `<anything>/terminator-awake [sub]` (path possibly single-quoted).
+    private static func isOurs(_ command: String, sub: String? = nil) -> Bool {
+        guard let parsed = parseOurs(command) else { return false }
+        return sub.map { parsed.arg == $0 } ?? true
     }
 
     // MARK: - Reading the document
@@ -214,7 +351,7 @@ public struct ClaudeIntegration: Sendable {
         guard let value = root["env"]?[Self.prefixKey] else { return .off }
         guard let s = value.stringValue else { return .conflict(existing: String(decoding: value.serialized(indent: 0), as: UTF8.self)) }
         if s.isEmpty { return .off }
-        return s == prefixValue || s.hasSuffix("/term --claude-prefix") ? .on : .conflict(existing: s)
+        return s == prefixValue || Self.parsePrefix(s) != nil ? .on : .conflict(existing: s)
     }
 
     private func keepAwakeState(_ root: JSONValue) -> State {
@@ -491,15 +628,15 @@ public struct ClaudeIntegration: Sendable {
         return file.files
     }
 
-    private func saveRecords(_ records: [String: Record]) {
+    private func saveRecords(_ records: [String: Record]) throws {
         if records.isEmpty {
-            try? FileManager.default.removeItem(at: stateURL)
+            if FileManager.default.fileExists(atPath: stateURL.path) { try FileManager.default.removeItem(at: stateURL) }
             return
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? encoder.encode(RecordFile(files: records)).write(to: stateURL, options: .atomic)
+        try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoder.encode(RecordFile(files: records)).write(to: stateURL, options: .atomic)
     }
 
     private func backupURL(for target: URL) -> URL {

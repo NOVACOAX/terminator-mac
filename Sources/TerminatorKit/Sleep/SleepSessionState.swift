@@ -119,3 +119,21 @@ public enum AwakeDecision {
         claudeAlive && ((state.turnActive && now.timeIntervalSince(state.lastActivity) < idleLimit) || liveFiniteRuns > 0)
     }
 }
+
+/// Which `term` runs may keep the Mac awake on behalf of a session.
+public enum AwakeRuns {
+    /// A single run older than this no longer keeps the Mac awake (a forgotten or wedged command must not
+    /// hold the machine up forever).
+    public static let maxRunAge: TimeInterval = 4 * 3600
+
+    /// Live runs of `sessionId` that count as "work": still running, younger than `maxRunAge`, and not
+    /// `.other` (hooks and MCP stdio servers, which are meant to live as long as Claude does).
+    public static func candidates(
+        in runs: [RunRecord], sessionId: String, now: Date, isRunning: (Int32) -> Bool
+    ) -> [RunRecord] {
+        runs.filter {
+            $0.sessionId == sessionId && $0.endedAt == nil && $0.kind != .other
+                && now.timeIntervalSince($0.startedAt) < maxRunAge && isRunning($0.termPid)
+        }
+    }
+}

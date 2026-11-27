@@ -34,7 +34,7 @@ struct ProcessTreeRows: View {
     var body: some View {
         ForEach(roots) { root in
             ProcessRow(process: root, indent: depth)
-            let kids = (model.members[root.id] ?? []).sorted { $0.footprint > $1.footprint }
+            let kids = model.ordered(model.members[root.id] ?? [])
             if !kids.isEmpty {
                 ProcessTreeRows(roots: kids, depth: depth + 1)
             }
@@ -47,4 +47,24 @@ extension Sequence where Element == ClassifiedProcess {
     var totalFootprint: UInt64 { reduce(0) { $0 + $1.footprint } }
     var totalCPU: Double { reduce(0) { $0 + $1.cpu } }
     var worst: ClassifiedProcess? { self.max { AppModel.score($0) < AppModel.score($1) } }
+}
+
+/// Ordering by the column chosen in `ColumnHeader` (largest first, the other column breaks ties).
+extension AppModel {
+    func comesFirst(memory a: UInt64, cpu ca: Double, before b: UInt64, cpu cb: Double) -> Bool {
+        switch settings.sortBy {
+        case .memory: a != b ? a > b : ca > cb
+        case .cpu: ca != cb ? ca > cb : a > b
+        }
+    }
+
+    func ordered<S: Sequence>(_ processes: S) -> [ClassifiedProcess] where S.Element == ClassifiedProcess {
+        processes.sorted { comesFirst(memory: $0.footprint, cpu: $0.cpu, before: $1.footprint, cpu: $1.cpu) }
+    }
+
+    /// Groups (sessions, windows) by their totals.
+    func ordered<T>(_ groups: [T], by members: (T) -> [ClassifiedProcess]) -> [T] {
+        let totals = groups.map { g in let m = members(g); return (g, m.totalFootprint, m.totalCPU) }
+        return totals.sorted { comesFirst(memory: $0.1, cpu: $0.2, before: $1.1, cpu: $1.2) }.map(\.0)
+    }
 }

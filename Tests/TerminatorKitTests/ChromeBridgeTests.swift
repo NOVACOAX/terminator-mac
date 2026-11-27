@@ -120,9 +120,73 @@ struct ChromeBridgeTests {
         #expect(bridge.tabs.isEmpty)
     }
 
+    @Test func twoBrowsersCoexistAndRouteByOwner() async throws {
+        let (bridge, port) = try await startedBridge()
+        defer { bridge.stop() }
+        let origin = "chrome-extension://\(ChromeBridge.extensionId)"
+        let a = socket(port: port, origin: origin), b = socket(port: port, origin: origin)
+        defer { a.cancel(with: .goingAway, reason: nil); b.cancel(with: .goingAway, reason: nil) }
+        let tabA = ChromeTab(id: 7, windowId: 1, title: "A", url: "https://a.example", active: true, audible: false, discarded: false)
+        let tabB = ChromeTab(id: 7, windowId: 2, title: "B", url: "https://b.example", active: true, audible: false, discarded: false)
+        try await a.send(text(.hello(version: "1", browser: "install-a", browserName: "Chrome")))
+        try await a.send(text(.tabs([tabA])))
+        try await waitUntil { bridge.tabs.count == 1 }
+        try await b.send(text(.hello(version: "1", browser: "install-b", browserName: "Brave")))
+        try await b.send(text(.tabs([tabB])))
+        try await waitUntil { bridge.tabs.count == 2 }
+
+        // Same raw tab id in both browsers, distinct public ids; the first connection survived.
+        #expect(bridge.tabs.count == 2)
+        #expect(Set(bridge.tabs.map(\.id)).count == 2)
+        #expect(bridge.browserNames == ["Chrome", "Brave"])
+        let idB = try #require(bridge.tabs.first { $0.title == "B" }?.id)
+        let idA = try #require(bridge.tabs.first { $0.title == "A" }?.id)
+
+        // close is delivered only to the owning browser, with the raw id.
+        bridge.close(tabId: idB)
+        guard case .string(let closeJSON) = try await b.receive() else { Issue.record("expected text"); return }
+        #expect(try JSONDecoder().decode(ChromeMessage.self, from: Data(closeJSON.utf8)) == .close(tabId: 7))
+
+        // measure reaches both; metrics are merged under the namespaced ids.
+        bridge.measure()
+        for socket in [a, b] {
+            guard case .string(let json) = try await socket.receive() else { Issue.record("expected text"); return }
+            #expect(try JSONDecoder().decode(ChromeMessage.self, from: Data(json.utf8)) == .measure)
+        }
+        try await a.send(text(.metrics(measuredAt: 1_000, results: [TabMetrics(tabId: 7, jsHeapBytes: 1)])))
+        try await waitUntil { bridge.metrics[idA] != nil }
+        #expect(bridge.measuring)  // B has not answered yet
+        try await b.send(text(.metrics(measuredAt: 2_000, results: [TabMetrics(tabId: 7, jsHeapBytes: 2)])))
+        try await waitUntil { !bridge.measuring }
+        #expect(bridge.metrics[idA]?.jsHeapBytes == 1)
+        #expect(bridge.metrics[idB]?.jsHeapBytes == 2)
+
+        // One browser leaving keeps the other.
+        b.cancel(with: .goingAway, reason: nil)
+        try await waitUntil { bridge.tabs.count == 1 }
+        #expect(bridge.connected)
+        #expect(bridge.tabs.first?.title == "A")
+    }
+
+    @Test func sameBrowserReconnectReplacesItsOldSession() async throws {
+        let (bridge, port) = try await startedBridge()
+        defer { bridge.stop() }
+        let origin = "chrome-extension://\(ChromeBridge.extensionId)"
+        let first = socket(port: port, origin: origin), second = socket(port: port, origin: origin)
+        defer { first.cancel(with: .goingAway, reason: nil); second.cancel(with: .goingAway, reason: nil) }
+        try await first.send(text(.hello(version: "1", browser: "same", browserName: "Chrome")))
+        try await first.send(text(.tabs([sampleTab])))
+        try await waitUntil { bridge.tabs == [sampleTab] }
+        try await second.send(text(.hello(version: "1", browser: "same", browserName: "Chrome")))
+        try await second.send(text(.tabs([])))
+        try await waitUntil { bridge.tabs.isEmpty }
+        #expect(bridge.connected)
+        #expect(bridge.browserNames == ["Chrome"])
+    }
+
     @Test func codecRoundTrip() throws {
         let messages: [ChromeMessage] = [
-            .hello(version: "1"), .tabs([sampleTab]), .ping, .close(tabId: 3), .measure,
+            .hello(version: "1"), .hello(version: "1", browser: "b", browserName: "Brave"), .tabs([sampleTab]), .ping, .close(tabId: 3), .measure,
             .metrics(
                 measuredAt: 12.5,
                 results: [
@@ -136,6 +200,8 @@ struct ChromeBridgeTests {
         }
         let json = #"{"type":"close","tabId":7}"#
         #expect(try JSONDecoder().decode(ChromeMessage.self, from: Data(json.utf8)) == .close(tabId: 7))
+        let old = #"{"type":"hello","version":"0.1.0"}"#
+        #expect(try JSONDecoder().decode(ChromeMessage.self, from: Data(old.utf8)) == .hello(version: "0.1.0"))
         #expect(throws: (any Error).self) {
             try JSONDecoder().decode(ChromeMessage.self, from: Data(#"{"type":"nope"}"#.utf8))
         }

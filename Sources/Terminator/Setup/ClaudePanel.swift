@@ -16,6 +16,7 @@ final class ClaudeIntegrationModel {
     var backup: URL?
     var applyError: String?
     var applied = false
+    var repairError: String?
 
     init() {
         status = integration.status()
@@ -54,6 +55,22 @@ final class ClaudeIntegrationModel {
         }
     }
 
+    /// Re-installs the copies (they were deleted or lost their exec bit), then points any of our settings
+    /// entries that use an older location (`~/.local/bin`) at them.
+    func repair() {
+        do {
+            if CLIInstaller.isAvailable { try CLIInstaller.repair() }
+            if let url = try integration.repoint() {
+                backup = url
+                applied = true
+            }
+            repairError = nil
+        } catch {
+            repairError = "\(error)"
+        }
+        reload()
+    }
+
     func apply() {
         do {
             let url = try integration.apply(change)
@@ -70,13 +87,37 @@ final class ClaudeIntegrationModel {
 /// The two toggles, the caffeinate-hook replacement checkbox, the preview and the Apply button.
 struct ClaudeIntegrationPanel: View {
     @Bindable var claude: ClaudeIntegrationModel
-    /// False when `term` / `terminator-awake` are not linked into `~/.local/bin` yet.
-    var cliLinked: Bool
+    /// False when the stable copies of `term` / `terminator-awake` are not installed yet.
+    var cliInstalled: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let problem = claude.status.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if !claude.status.brokenBinaries.isEmpty || claude.status.pointsElsewhere {
+                VStack(alignment: .leading, spacing: 6) {
+                    if claude.status.brokenBinaries.isEmpty {
+                        Label("Claude Code's settings use an older location for Terminator's tools. Repair moves them to Terminator's own folder, so moving the app cannot break them.", systemImage: "info.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Label("Claude Code's settings point at command-line tools that are missing, so Claude's commands or hooks will fail:", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(claude.status.brokenBinaries, id: \.self) { path in
+                        Text(Format.path(path)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    HStack {
+                        if CLIInstaller.isAvailable {
+                            Button("Repair") { claude.repair() }
+                        }
+                        Text("Or turn the options below off and Apply.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let error = claude.repairError { Text(error).foregroundStyle(.red).font(.callout) }
+                }
+                .padding(8)
+                .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
             if case .conflict(let existing) = claude.status.termPrefix {
                 Text("Another tool already controls how Claude runs its commands (\(existing)). Terminator will not change that, so Claude's commands cannot be run through term.")
@@ -105,7 +146,7 @@ struct ClaudeIntegrationPanel: View {
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             }
 
-            if !cliLinked && (claude.wantTerm || claude.wantAwake) {
+            if !cliInstalled && claude.previewError == nil && (claude.wantTerm || claude.wantAwake) {
                 Label("Install the command-line tool first, or Claude will not find `term`.", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange)
             }

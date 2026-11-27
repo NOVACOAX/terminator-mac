@@ -113,12 +113,12 @@ final class Keeper: @unchecked Sendable {
         }
     }
 
-    /// Runs of this session that are still going and are not servers (a listening socket in the
-    /// command's process tree means "waiting for requests", not "working").
+    /// Runs of this session that are still going, are real commands (not MCP/hook runs), are under the
+    /// 4 h cap and are not servers (a listening socket in the command's process tree means "waiting for
+    /// requests", not "working").
     private func liveFiniteRuns() -> Int {
-        let live = runs.list().filter {
-            $0.sessionId == id && $0.endedAt == nil && ProcessTree.isRunning(pid: $0.termPid)
-        }
+        let live = AwakeRuns.candidates(
+            in: runs.list(), sessionId: id, now: Date(), isRunning: { ProcessTree.isRunning(pid: $0) })
         guard !live.isEmpty else { return 0 }
         var children: [Int32: [Int32]] = [:]
         for pid in ProcessInspector.allPids() {

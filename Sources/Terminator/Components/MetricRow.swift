@@ -1,4 +1,56 @@
 import SwiftUI
+import TerminatorKit
+
+extension EnvironmentValues {
+    /// Width of the action column in `MetricRow`, `GroupHeader` and `ColumnHeader`, so all three line up.
+    @Entry var actionColumnWidth: CGFloat = 96
+}
+
+/// Column captions over a table of `MetricRow`s. Clicking Memory or CPU sorts every table by it.
+struct ColumnHeader: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.actionColumnWidth) private var actionWidth
+    var name = "Name"
+    /// False where the rows have no memory/CPU to sort by.
+    var sortable = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(name).padding(.leading, 30)
+                Spacer(minLength: 8)
+                column("Memory", .memory).frame(width: 72, alignment: .trailing)
+                column("CPU", .cpu).frame(width: 52, alignment: .trailing)
+                Color.clear.frame(width: actionWidth, height: 1)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 5)
+            Divider()
+        }
+    }
+
+    @ViewBuilder private func column(_ title: String, _ key: SortKey) -> some View {
+        let active = sortable && model.settings.sortBy == key
+        if sortable {
+            Button {
+                model.settings.sortBy = key
+            } label: {
+                HStack(spacing: 2) {
+                    Text(title)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).opacity(active ? 1 : 0)
+                }
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Sort by \(title.lowercased()), largest first")
+        } else {
+            Text(title)
+        }
+    }
+}
 
 /// The common row layout: icon, name with a plain-words subtitle, memory, CPU, action.
 struct MetricRow<Trailing: View>: View {
@@ -11,6 +63,7 @@ struct MetricRow<Trailing: View>: View {
     var indent = 0
     var dimmed = false
     @ViewBuilder var trailing: Trailing
+    @Environment(\.actionColumnWidth) private var actionWidth
 
     var body: some View {
         HStack(spacing: 10) {
@@ -27,7 +80,7 @@ struct MetricRow<Trailing: View>: View {
             Spacer(minLength: 8)
             MetricCell(text: memory.map(Format.bytes), hot: (memory ?? 0) > 1_000_000_000).frame(width: 72)
             MetricCell(text: cpu.map(Format.cpu), hot: (cpu ?? 0) > 80).frame(width: 52)
-            trailing.frame(minWidth: 96, alignment: .trailing)
+            trailing.frame(width: actionWidth, alignment: .trailing)
         }
         .padding(.vertical, 3)
         .opacity(dimmed ? 0.55 : 1)
@@ -54,6 +107,7 @@ struct GroupHeader<Trailing: View>: View {
     var memory: UInt64?
     var cpu: Double?
     @ViewBuilder var trailing: Trailing
+    @Environment(\.actionColumnWidth) private var actionWidth
 
     var body: some View {
         HStack(spacing: 10) {
@@ -66,7 +120,7 @@ struct GroupHeader<Trailing: View>: View {
             Spacer(minLength: 8)
             Text(memory.map(Format.bytes) ?? "").monospacedDigit().foregroundStyle(.secondary).frame(width: 72, alignment: .trailing)
             Text(cpu.map(Format.cpu) ?? "").monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
-            trailing.frame(minWidth: 96, alignment: .trailing)
+            trailing.frame(width: actionWidth, alignment: .trailing)
         }
         .textCase(nil)
         .padding(.vertical, 2)
@@ -113,7 +167,7 @@ struct SectionScaffold<Content: View, Accessory: View>: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) { content }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

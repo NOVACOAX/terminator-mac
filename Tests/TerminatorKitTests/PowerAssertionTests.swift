@@ -63,6 +63,33 @@ import Testing
         if let t = status.cpuTemperatureC { #expect(t > 0 && t < 150) }
     }
 
+    @Test func hottestDieSensorIsReportedNotTheAverage() {
+        let readings: [(name: String, celsius: Double)] = [
+            ("PMU tdie1", 82), ("PMU tdie2", 70), ("PMU2 tdie1", 52), ("PMU tdev1", -9202.9),
+            ("PMU tdie9", -9000), ("NAND CH0 temp", 99), ("gas gauge battery", 38),
+        ]
+        let summary = ThermalReader.summarize(readings)
+        #expect(summary?.hottest == 82)
+        #expect(summary?.average == 68.0)  // (82 + 70 + 52) / 3
+        #expect(ThermalReader.summarize([("NAND CH0 temp", 50)]) == nil)
+        let status = ThermalReader.read()
+        if let hot = status.cpuTemperatureC, let avg = status.cpuAverageC { #expect(hot >= avg) }
+    }
+
+    @Test func gpuStatisticsParse() {
+        let props: [String: Any] = [
+            "model": "Apple M5", "gpu-core-count": 10,
+            "PerformanceStatistics": [
+                "Device Utilization %": 49, "Renderer Utilization %": 47, "Tiler Utilization %": 12,
+                "In use system memory": 881_033_216,
+            ] as [String: Any],
+        ]
+        #expect(GPUReader.parse(props) == GPUStatus(
+            model: "Apple M5", cores: 10, utilization: 49, renderer: 47, tiler: 12, memoryInUse: 881_033_216))
+        #expect(GPUReader.parse(["model": "x"]) == nil)
+        if let live = GPUReader.read() { #expect(live.utilization >= 0 && live.utilization <= 100) }
+    }
+
     @Test func labels() {
         #expect(ThermalStatus(state: .nominal, cpuTemperatureC: nil).label == "Normal")
         #expect(ThermalStatus(state: .fair, cpuTemperatureC: nil).label == "Warm")

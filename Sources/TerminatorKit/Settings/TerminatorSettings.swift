@@ -1,5 +1,10 @@
 import Foundation
 
+/// Which column the process tables are ordered by (largest first).
+public enum SortKey: String, Codable, Sendable, CaseIterable {
+    case memory, cpu
+}
+
 /// User-tunable settings, persisted as JSON. Missing keys fall back to defaults.
 public struct TerminatorSettings: Codable, Sendable, Equatable {
     public var idleMinutes = 15.0
@@ -12,6 +17,8 @@ public struct TerminatorSettings: Codable, Sendable, Equatable {
     public var launchAtLogin = false
     /// Set once the first-run setup screen has been shown and dismissed.
     public var setupCompleted = false
+    /// Column the process tables are sorted by.
+    public var sortBy = SortKey.memory
 
     public init() {}
 
@@ -30,6 +37,7 @@ public struct TerminatorSettings: Codable, Sendable, Equatable {
         refreshSeconds = try c.decodeIfPresent(Double.self, forKey: .refreshSeconds) ?? d.refreshSeconds
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
         setupCompleted = try c.decodeIfPresent(Bool.self, forKey: .setupCompleted) ?? d.setupCompleted
+        sortBy = (try? c.decodeIfPresent(SortKey.self, forKey: .sortBy)) ?? d.sortBy
     }
 
     /// Defaults on a missing or corrupt file.

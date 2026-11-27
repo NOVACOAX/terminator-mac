@@ -5,7 +5,11 @@ struct RunsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let runs = model.visibleRuns.sorted { $0.startedAt > $1.startedAt }
+        let newest = model.visibleRuns.sorted { $0.startedAt > $1.startedAt }
+        let live = newest.filter { $0.endedAt == nil }
+        let runs = live.map { ($0, model.processes(forRun: $0)) }
+            .sorted { model.comesFirst(memory: $0.1.totalFootprint, cpu: $0.1.totalCPU, before: $1.1.totalFootprint, cpu: $1.1.totalCPU) }
+            .map(\.0) + newest.filter { $0.endedAt != nil }
         SectionScaffold(
             title: "Runs",
             subtitle: runs.isEmpty ? nil : "Commands started with `term`, by you or by Claude"
@@ -15,10 +19,12 @@ struct RunsView: View {
                     symbol: "play.rectangle", title: "Nothing is running under term",
                     message: "Start a command with `term` (for example `term npm run dev`) and its output appears here.")
             } else {
+                ColumnHeader(name: "Command")
                 List(runs) { RunRow(run: $0) }
                     .listStyle(.inset)
             }
         }
+        .environment(\.actionColumnWidth, 230)
     }
 }
 

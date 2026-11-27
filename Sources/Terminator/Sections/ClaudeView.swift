@@ -7,8 +7,10 @@ struct ClaudeView: View {
     var body: some View {
         let all = model.processes(in: .claude)
         let isNativeHost: (ClassifiedProcess) -> Bool = { $0.snapshot.arguments.contains("--chrome-native-host") }
-        let sessions = all.filter { if case .claudeCodeSession = $0.role { !isNativeHost($0) } else { false } }
-            .sorted { $0.snapshot.startTime < $1.snapshot.startTime }
+        let sessions = model.ordered(
+            all.filter { if case .claudeCodeSession = $0.role { !isNativeHost($0) } else { false } }
+                .sorted { $0.snapshot.startTime < $1.snapshot.startTime },
+            by: { [$0] + (model.members[$0.id] ?? []) })
         let app = all.filter {
             switch $0.role {
             case .claudeDesktopMain, .claudeDesktopHelper, .claudeDesktopMCP: true
@@ -17,8 +19,7 @@ struct ClaudeView: View {
             }
         }
         let appIds = Set(app.map(\.id))
-        let appRoots = app.filter { $0.parentGroupPid.map { !appIds.contains($0) } ?? true }
-            .sorted { $0.footprint > $1.footprint }
+        let appRoots = model.ordered(app.filter { $0.parentGroupPid.map { !appIds.contains($0) } ?? true })
         let appTotal = app + app.flatMap { model.members[$0.id] ?? [] }.filter { !appIds.contains($0.id) }
 
         SectionScaffold(
@@ -28,6 +29,7 @@ struct ClaudeView: View {
             if all.isEmpty {
                 EmptyState(symbol: "sparkles", title: "Claude is not running")
             } else {
+                ColumnHeader()
                 List {
                     if !app.isEmpty {
                         SwiftUI.Section {
@@ -37,7 +39,7 @@ struct ClaudeView: View {
                         }
                     }
                     ForEach(sessions) { session in
-                        let kids = (model.members[session.id] ?? []).sorted { $0.footprint > $1.footprint }
+                        let kids = model.ordered(model.members[session.id] ?? [])
                         let everything = [session] + kids
                         SwiftUI.Section {
                             ProcessRow(

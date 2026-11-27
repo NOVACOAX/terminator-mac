@@ -25,6 +25,24 @@ private func state(
         #expect(!stay(state(lastActivity: now), alive: false, runs: 1))
     }
 
+    @Test func awakeRunsIgnoreOtherKindAndOldRuns() {
+        let now = Date()
+        func run(_ id: String, kind: RunKind?, age: TimeInterval, ended: Bool = false, session: String = "s1") -> RunRecord {
+            RunRecord(
+                id: id, command: ["x"], cwd: "/", termPid: 10, startedAt: now - age,
+                endedAt: ended ? now : nil, source: .claude, sessionId: session, kind: kind)
+        }
+        let all = [
+            run("bash", kind: .bashTool, age: 60), run("unknown", kind: nil, age: 60),
+            run("mcp", kind: .other, age: 60), run("old", kind: .bashTool, age: AwakeRuns.maxRunAge + 1),
+            run("ended", kind: .bashTool, age: 60, ended: true), run("foreign", kind: .bashTool, age: 60, session: "s2"),
+        ]
+        let ids = AwakeRuns.candidates(in: all, sessionId: "s1", now: now, isRunning: { _ in true }).map(\.id)
+        #expect(ids == ["bash", "unknown"])
+        #expect(AwakeRuns.candidates(in: all, sessionId: "s1", now: now, isRunning: { _ in false }).isEmpty)
+        #expect(AwakeRuns.maxRunAge == 4 * 3600)
+    }
+
     @Test func tracerMatchesStateByCaffeinatePid() {
         let now = Date()
         let s = state(caffeinatePid: 4242, lastActivity: now - 100)

@@ -97,19 +97,27 @@ let args = rawArgs.map { String(cString: $0!) }
 var argv: [UnsafeMutablePointer<CChar>?]
 var claudeScript: String?
 
-if args.first == "--claude-prefix" {
-    guard args.count == 2 else {
-        fputs("usage: term --claude-prefix <shell-script-string>\n", stderr)
+/// Started as `term-claude` (a link to `term`), it is the Claude prefix without a flag. Claude Code launches
+/// MCP servers as `spawn(prefix, [script])`, taking the whole prefix as the program, so the prefix it is given
+/// must be a bare path: `term-claude <script>` means `term --claude-prefix <script>`.
+let invokedAsPrefix = CommandLine.arguments.first.map { ($0 as NSString).lastPathComponent == "term-claude" } ?? false
+let prefixArgs = invokedAsPrefix ? Array(args) : (args.first == "--claude-prefix" ? Array(args.dropFirst()) : nil)
+
+if let prefixArgs {
+    guard prefixArgs.count == 1 else {
+        fputs("usage: term --claude-prefix <shell-script-string>\n       term-claude <shell-script-string>\n", stderr)
         exit(2)
     }
+    let script = prefixArgs[0]
+    let scriptArg = rawArgs[invokedAsPrefix ? 0 : 1]
     func nonEmptyEnv(_ name: String) -> String? {
         getenv(name).map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
     let shell = ShellChoice.resolve(
-        script: args[1], claudeCodeShell: nonEmptyEnv("CLAUDE_CODE_SHELL"), shell: nonEmptyEnv("SHELL"))
+        script: script, claudeCodeShell: nonEmptyEnv("CLAUDE_CODE_SHELL"), shell: nonEmptyEnv("SHELL"))
     // Claude itself runs `<shell> -c -l '<prefix> <script>'`, so the script it meant to run sees a login shell.
-    argv = [strdup(shell), strdup("-c"), strdup("-l"), rawArgs[1], nil]
-    claudeScript = args[1]
+    argv = [strdup(shell), strdup("-c"), strdup("-l"), scriptArg, nil]
+    claudeScript = script
 } else if args.isEmpty {
     fputs("usage: term <command> [args...]\n       term --claude-prefix <shell-script-string>\n", stderr)
     exit(2)

@@ -19,6 +19,7 @@ struct Snapshot: Sendable {
     var runs: [RunRecord]
     var thermal: ThermalStatus?
     var system: SystemStats
+    var gpu: GPUStatus?
 }
 
 @MainActor @Observable
@@ -35,6 +36,7 @@ final class AppModel {
     var runs: [RunRecord] = []
     var thermal = ThermalStatus(state: ProcessInfo.processInfo.thermalState, cpuTemperatureC: nil)
     var system = SystemStats()
+    var gpu: GPUStatus?
     var settings = TerminatorSettings.load() {
         didSet { if settings != oldValue { try? settings.save() } }
     }
@@ -54,11 +56,12 @@ final class AppModel {
     /// Bumped to ask the menu bar label to open the setup window.
     var setupRequests = 0
 
-    // Indexes rebuilt on every publish.
-    @ObservationIgnored private(set) var processIndex: [Int32: ClassifiedProcess] = [:]
+    // Indexes rebuilt on every publish. Observed like `processes`: a view that reads memory or CPU through them
+    // (menu bar culprits, Runs rows) must redraw when they change, or it keeps showing old numbers.
+    private(set) var processIndex: [Int32: ClassifiedProcess] = [:]
     /// Processes grouped by `parentGroupPid`.
-    @ObservationIgnored private(set) var members: [Int32: [ClassifiedProcess]] = [:]
-    @ObservationIgnored private(set) var processesByParent: [Int32: [ClassifiedProcess]] = [:]
+    private(set) var members: [Int32: [ClassifiedProcess]] = [:]
+    private(set) var processesByParent: [Int32: [ClassifiedProcess]] = [:]
     /// Pids Terminator must never offer to kill: the chain that launched it.
     @ObservationIgnored let protectedPids = Set(ProcessTree.ancestorPids(of: getpid()))
 
@@ -143,6 +146,7 @@ final class AppModel {
             lastThermal = now
         }
         system = s.system
+        gpu = s.gpu
         evaluateNotifications(now: now)
     }
 
@@ -157,7 +161,7 @@ final class AppModel {
     private var thermalForPolicy: ThermalStatus {
         let debug = ProcessInfo.processInfo.environment["TERMINATOR_DEBUG_HOT"]
         let hot = debug == "always" || (debug == "fair" && thermal.state == .fair)
-        return hot ? ThermalStatus(state: .serious, cpuTemperatureC: thermal.cpuTemperatureC) : thermal
+        return hot ? ThermalStatus(state: .serious, cpuTemperatureC: thermal.cpuTemperatureC, cpuAverageC: thermal.cpuAverageC) : thermal
     }
 
     private func evaluateNotifications(now: Date) {
@@ -275,7 +279,8 @@ final class AppModel {
                 s,
                 Culprit(
                     key: "\(snap.pid)-\(Int(snap.startTime.timeIntervalSince1970))", title: p.fullTitle,
-                    action: .kill(ProcessTarget(pid: snap.pid, startTime: snap.startTime)))))
+                    action: .kill(ProcessTarget(pid: snap.pid, startTime: snap.startTime)),
+                    memory: p.footprint, cpu: p.cpu)))
         }
         if measuredTabs {
             for tab in chrome.tabs {
@@ -285,7 +290,7 @@ final class AppModel {
                 scored.append((
                     s,
                     Culprit(key: "tab-\(tab.id)", title: "Tab: \(tab.title.isEmpty ? Format.domain(tab.url) : tab.title)",
-                            action: .closeTab(tab.id))))
+                            action: .closeTab(tab.id), memory: m.jsHeapBytes, cpu: m.cpuPercent)))
             }
         }
         return scored.sorted { $0.0 > $1.0 }.prefix(limit).map(\.1)
@@ -336,7 +341,7 @@ enum Collector {
         return Snapshot(
             processes: processes, ports: ports, assertions: PowerAssertions.read(), caffeinates: caffeinates,
             sleepStates: states, runs: runStore.list(), thermal: readThermal ? ThermalReader.read() : nil,
-            system: systemReader.read())
+            system: systemReader.read(), gpu: GPUReader.read())
     }
 }
 

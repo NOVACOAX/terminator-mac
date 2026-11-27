@@ -17,7 +17,8 @@ private struct Sandbox {
             try FileManager.default.copyItem(at: src, to: settings)
         }
         integration = ClaudeIntegration(
-            settingsURL: settings, binDir: binDir, stateURL: dir.appending(path: "state/claude-integration.json"))
+            settingsURL: settings, binDir: binDir, stateURL: dir.appending(path: "state/claude-integration.json"),
+            isExecutable: { _ in true })
     }
 
     var text: String { (try? String(contentsOf: settings, encoding: .utf8)) ?? "" }
@@ -54,7 +55,8 @@ private struct Sandbox {
             let settings = dir.appending(path: "settings.json")
             let json = #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\#(script.path)"}]}]}}"#
             try json.write(to: settings, atomically: true, encoding: .utf8)
-            let i = ClaudeIntegration(settingsURL: settings, binDir: dir, stateURL: dir.appending(path: "s.json"))
+            let i = ClaudeIntegration(
+                settingsURL: settings, binDir: dir, stateURL: dir.appending(path: "s.json"), isExecutable: { _ in true })
             #expect(i.status().caffeinateHooks.map(\.event) == ["Stop"])
         }
     }
@@ -141,7 +143,7 @@ private struct Sandbox {
             let original = sb.text
             try sb.integration.apply(.init(enableTerm: true))
             #expect(try sb.root["env"]?["CLAUDE_CODE_SHELL_PREFIX"]?.stringValue
-                == "/Users/someone/.local/bin/term --claude-prefix")
+                == "/Users/someone/.local/bin/term-claude")
             #expect(sb.integration.status().termPrefix == .on)
             // Added after the existing env keys.
             #expect(try sb.root["env"]?.objectPairs?.last?.0 == "CLAUDE_CODE_SHELL_PREFIX")
@@ -189,7 +191,7 @@ private struct Sandbox {
             let sb = try Sandbox(dir: dir, fixture: nil)
             #expect(sb.integration.status().termPrefix == .off)
             try sb.integration.apply(.init(enableTerm: true))
-            #expect(sb.text == "{\n  \"env\": {\n    \"CLAUDE_CODE_SHELL_PREFIX\": \"/Users/someone/.local/bin/term --claude-prefix\"\n  }\n}\n")
+            #expect(sb.text == "{\n  \"env\": {\n    \"CLAUDE_CODE_SHELL_PREFIX\": \"/Users/someone/.local/bin/term-claude\"\n  }\n}\n")
             try sb.integration.apply(.init(enableKeepAwake: true))
             #expect(sb.integration.status().keepAwake == .on)
             try sb.integration.apply(.init(enableTerm: false, enableKeepAwake: false))
@@ -228,13 +230,134 @@ private struct Sandbox {
         try withTempDir { dir in
             let bin = dir.appending(path: "my bin", directoryHint: .isDirectory)
             let settings = dir.appending(path: "settings.json")
-            let i = ClaudeIntegration(settingsURL: settings, binDir: bin, stateURL: dir.appending(path: "s.json"))
+            let i = ClaudeIntegration(
+                settingsURL: settings, binDir: bin, stateURL: dir.appending(path: "s.json"), isExecutable: { _ in true })
             try i.apply(.init(enableTerm: true, enableKeepAwake: true))
             let root = try JSONValue.parse(Data(contentsOf: settings))
             let cmd = root["hooks"]?["Stop"]?.arrayElements?[0]["hooks"]?.arrayElements?[0]["command"]?.stringValue
             #expect(cmd == "'\(bin.path)/terminator-awake' stop")
-            #expect(root["env"]?["CLAUDE_CODE_SHELL_PREFIX"]?.stringValue == "\(bin.path)/term --claude-prefix")
+            #expect(root["env"]?["CLAUDE_CODE_SHELL_PREFIX"]?.stringValue == "\(bin.path)/term-claude")
             #expect(i.status().keepAwake == .on)
+        }
+    }
+
+    @Test func refusesToEnableWhenBinariesAreMissing() throws {
+        try withTempDir { dir in
+            let bin = dir.appending(path: "bin", directoryHint: .isDirectory)
+            let settings = dir.appending(path: "settings.json")
+            try Data("{}\n".utf8).write(to: settings)
+            let i = ClaudeIntegration(settingsURL: settings, binDir: bin, stateURL: dir.appending(path: "s.json"))
+            let term = bin.appending(path: "term-claude").path
+            #expect(throws: ClaudeIntegrationError.missingBinary(term)) { try i.apply(.init(enableTerm: true)) }
+            #expect(throws: ClaudeIntegrationError.missingBinary(bin.appending(path: "terminator-awake").path)) {
+                try i.apply(.init(enableKeepAwake: true))
+            }
+            #expect(try String(contentsOf: settings, encoding: .utf8) == "{}\n")
+
+            // Present but not executable is still refused; executable works.
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            for tool in ["term-claude", "terminator-awake"] { try Data("#!/bin/sh\n".utf8).write(to: bin.appending(path: tool)) }
+            #expect(throws: ClaudeIntegrationError.missingBinary(term)) { try i.apply(.init(enableTerm: true)) }
+            for tool in ["term-claude", "terminator-awake"] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appending(path: tool).path)
+            }
+            try i.apply(.init(enableTerm: true, enableKeepAwake: true))
+            #expect(i.status().brokenBinaries.isEmpty)
+
+            // Turning off never needs the binaries (the app may already be gone).
+            try FileManager.default.removeItem(at: bin)
+            #expect(Set(i.status().brokenBinaries) == [term, bin.appending(path: "terminator-awake").path])
+            try i.apply(.init(enableTerm: false, enableKeepAwake: false))
+            #expect(i.status().brokenBinaries.isEmpty)
+        }
+    }
+
+    @Test func repointMovesOldLocationsToBinDir() throws {
+        try withTempDir { dir in
+            let settings = dir.appending(path: "settings.json")
+            let old = "/Users/someone/.local/bin"
+            let json = """
+                {
+                  "env": {"A": "1", "CLAUDE_CODE_SHELL_PREFIX": "\(old)/term --claude-prefix"},
+                  "hooks": {
+                    "Stop": [{"hooks": [{"type": "command", "command": "other stop"}]}, {"hooks": [{"type": "command", "command": "\(old)/terminator-awake stop", "timeout": 5}]}],
+                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "\(old)/terminator-awake prompt", "timeout": 5}]}]
+                  }
+                }
+
+                """
+            try Data(json.utf8).write(to: settings)
+            let bin = dir.appending(path: "new bin", directoryHint: .isDirectory)
+            let i = ClaudeIntegration(
+                settingsURL: settings, binDir: bin, stateURL: dir.appending(path: "s.json"), isExecutable: { $0.hasPrefix(bin.path) })
+            #expect(i.status().pointsElsewhere)
+            #expect(i.status().brokenBinaries.count == 2)
+
+            let backup = try #require(try i.repoint())
+            #expect(try String(contentsOf: backup, encoding: .utf8) == json)
+            let root = try JSONValue.parse(Data(contentsOf: settings))
+            #expect(root["env"]?["CLAUDE_CODE_SHELL_PREFIX"]?.stringValue == bin.appending(path: "term-claude").path)
+            #expect(root["env"]?["A"]?.stringValue == "1")
+            let stop = root["hooks"]?["Stop"]?.arrayElements
+            #expect(stop?[0]["hooks"]?.arrayElements?[0]["command"]?.stringValue == "other stop")
+            #expect(stop?[1]["hooks"]?.arrayElements?[0]["command"]?.stringValue == "'\(bin.appending(path: "terminator-awake").path)' stop")
+            #expect(stop?[1]["hooks"]?.arrayElements?[0]["timeout"] != nil)
+            #expect(!i.status().pointsElsewhere && i.status().brokenBinaries.isEmpty)
+            #expect(try i.repoint() == nil)  // nothing left to do
+        }
+    }
+
+    @Test func olderPrefixFormsAreOursAndRepairMovesThemToTermClaude() throws {
+        try withTempDir { dir in
+            // A bare path (spaces allowed): Claude spawns MCP servers with the whole prefix as the program.
+            let bin = dir.appending(path: "Application Support/bin", directoryHint: .isDirectory)
+            let term = bin.appending(path: "term").path, alias = bin.appending(path: "term-claude").path
+            #expect(ClaudeIntegration.parsePrefix(alias) == alias)
+            #expect(ClaudeIntegration.parsePrefix("\(term) --claude-prefix") == term)
+            #expect(ClaudeIntegration.parsePrefix("'\(term)' --claude-prefix") == term)
+            #expect(ClaudeIntegration.parsePrefix("/usr/bin/other --claude-prefix") == nil)
+            #expect(ClaudeIntegration.parsePrefix("/usr/bin/term-claude-x") == nil)
+            #expect(ClaudeIntegration.parsePrefix("term-claude") == nil)  // not absolute
+
+            for old in ["\(term) --claude-prefix", "'\(term)' --claude-prefix"] {
+                let settings = dir.appending(path: "settings.json")
+                try Data(#"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"\#(old)"}}"#.utf8).write(to: settings)
+                let i = ClaudeIntegration(
+                    settingsURL: settings, binDir: bin, stateURL: dir.appending(path: "s.json"), isExecutable: { _ in true })
+                #expect(i.status().termPrefix == .on)
+                #expect(i.status().pointsElsewhere)
+                try #require(try i.repoint() != nil)
+                let prefix = try JSONValue.parse(Data(contentsOf: settings))["env"]?["CLAUDE_CODE_SHELL_PREFIX"]?.stringValue
+                #expect(prefix == alias)
+                #expect(!i.status().pointsElsewhere)
+            }
+        }
+    }
+
+    @Test func repointRefusesWhenCopiesAreMissing() throws {
+        try withTempDir { dir in
+            let settings = dir.appending(path: "settings.json")
+            let json = #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/old/term --claude-prefix"}}"#
+            try Data(json.utf8).write(to: settings)
+            let i = ClaudeIntegration(
+                settingsURL: settings, binDir: dir.appending(path: "bin"), stateURL: dir.appending(path: "s.json"),
+                isExecutable: { _ in false })
+            #expect(throws: ClaudeIntegrationError.self) { try i.repoint() }
+            #expect(try String(contentsOf: settings, encoding: .utf8) == json)
+        }
+    }
+
+    @Test func recordIsSavedBeforeSettingsAreWritten() throws {
+        try withTempDir { dir in
+            let settings = dir.appending(path: "settings.json")
+            let original = "{\n  \"a\": 1\n}\n"
+            try Data(original.utf8).write(to: settings)
+            // A state path that cannot be created: the apply must fail and leave the settings alone.
+            let i = ClaudeIntegration(
+                settingsURL: settings, binDir: dir, stateURL: URL(fileURLWithPath: "/dev/null/x/state.json"),
+                isExecutable: { _ in true })
+            #expect(throws: ClaudeIntegrationError.self) { try i.apply(.init(enableTerm: true)) }
+            #expect(try String(contentsOf: settings, encoding: .utf8) == original)
         }
     }
 }

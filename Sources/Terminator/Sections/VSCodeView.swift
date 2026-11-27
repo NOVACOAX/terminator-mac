@@ -14,6 +14,7 @@ struct VSCodeView: View {
             if procs.isEmpty {
                 EmptyState(symbol: "chevron.left.forwardslash.chevron.right", title: "No editor is running", message: "VS Code, Cursor and similar editors show up here.")
             } else {
+                ColumnHeader()
                 List {
                     ForEach(apps, id: \.self) { app in
                         VSCodeApp(app: app, procs: procs.filter { $0.appName == app }, multiple: apps.count > 1)
@@ -46,13 +47,14 @@ private struct VSCodeApp: View {
             case .vscodeMain, .vscodeWindow, .vscodeGPU, .vscodePtyHost, .vscodeService: true
             default: false
             }
-        }.sorted { $0.footprint > $1.footprint }
+        }
+        let itselfOrdered = model.ordered(itself)
 
-        ForEach(windows) { w in
+        ForEach(model.ordered(windows, by: { [$0.host] + $0.servers + $0.terminals.flatMap { [$0] + (model.members[$0.id] ?? []) } })) { w in
             let members = [w.host] + w.servers + w.terminals.flatMap { [$0] + (model.members[$0.id] ?? []) }
             SwiftUI.Section {
                 ProcessRow(process: w.host, subtitle: "Runs the extensions for this window")
-                ForEach(w.servers.sorted { $0.footprint > $1.footprint }) { s in
+                ForEach(model.ordered(w.servers)) { s in
                     ProcessRow(process: s, title: s.displayName, indent: 1)
                 }
                 ForEach(w.terminals) { t in
@@ -72,7 +74,7 @@ private struct VSCodeApp: View {
             }
         }
         SwiftUI.Section {
-            ForEach(itself) { ProcessRow(process: $0) }
+            ForEach(itselfOrdered) { ProcessRow(process: $0) }
         } header: {
             GroupHeader(title: "\(app) itself", subtitle: "Main, window, GPU and service processes", memory: itself.totalFootprint, cpu: itself.totalCPU)
         }
