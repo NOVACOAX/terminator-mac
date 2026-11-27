@@ -133,7 +133,9 @@ Issues and pull requests are welcome. After cloning, run `scripts/setup-dev.sh` 
 
 ### Release process
 
-Releases are built locally, not in CI. With the hooks enabled, pushing `main` runs the `pre-push` hook, which builds the release app (a failed build blocks the push) and, if `v<VERSION>` is not yet on GitHub, starts `scripts/release.sh` in the background. That script zips the app, writes the SHA-256, waits for the push to land and runs `gh release create` with the matching section of [`CHANGELOG.md`](CHANGELOG.md) as the notes. To cut a release, bump `VERSION`, add a `## <version>` section to the changelog and push to `main`. `scripts/release.sh --dry-run` shows what it would publish. The log of a background release is `build/release.log`.
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)). Every push to `main` runs the tests and then `scripts/release.sh`, which, if `v<VERSION>` is not yet on GitHub, builds the universal ad-hoc signed app, zips it, writes the SHA-256 and runs `gh release create` with the matching section of [`CHANGELOG.md`](CHANGELOG.md) as the notes. To cut a release, bump `VERSION`, add a `## <version>` section to the changelog and push to `main`. To rebuild the current release, run the workflow by hand with **replace** ticked. `scripts/release.sh --dry-run` shows locally what it would publish. With the hooks enabled, the `pre-push` hook also builds the release app before `main` is pushed, so a broken build never reaches GitHub.
+
+Only `main` is pushed to this repo; work happens in forks and pull requests.
 
 ## FAQ
 

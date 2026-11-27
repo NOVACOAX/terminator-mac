@@ -1,14 +1,29 @@
 #!/bin/bash
 # Enable with scripts/setup-dev.sh.
-# When main is being pushed: build the release app (a failed build blocks the push), then, if
-# v$(cat VERSION) has not been released yet, start scripts/release.sh in the background so the
-# GitHub release is published once the push has landed. Other branches and tags are ignored.
+# Only main is ever pushed to the project's own repo (NOVACOAX/terminator-mac): any other branch is
+# refused here, and a GitHub ruleset refuses it again on the server. Pushes to forks are not limited.
+# When main is pushed, the release app is built first and a failed build blocks the push.
+# Publishing is done by .github/workflows/release.yml once the push lands.
 root="$(git rev-parse --show-toplevel)" || exit 0
 cd "$root" || exit 0
 
+remote_url="${2:-}"
+canonical=0
+case "$remote_url" in
+    *NOVACOAX/terminator-mac|*NOVACOAX/terminator-mac.git) canonical=1 ;;
+esac
+
 pushing_main=0
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
-    [ "$remote_ref" = "refs/heads/main" ] && pushing_main=1
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+    case "$remote_ref" in
+        refs/heads/main) pushing_main=1 ;;
+        refs/heads/*)
+            if [ "$canonical" -eq 1 ]; then
+                echo "pre-push: only main is pushed to this repo; refusing ${remote_ref#refs/heads/}" >&2
+                exit 1
+            fi
+            ;;
+    esac
 done
 [ "$pushing_main" -eq 1 ] || exit 0
 
@@ -21,19 +36,4 @@ if ! scripts/build-app.sh --release > "$build_log" 2>&1; then
     exit 1
 fi
 rm -f "$build_log"
-
-if ! command -v gh > /dev/null || ! gh auth status > /dev/null 2>&1; then
-    echo "pre-push: gh is not logged in, so no GitHub release will be made. Push continues."
-    exit 0
-fi
-
-tag="v$(tr -d '[:space:]' < VERSION)"
-if gh release view "$tag" > /dev/null 2>&1; then
-    exit 0
-fi
-
-mkdir -p build
-nohup scripts/release.sh > build/release.log 2>&1 < /dev/null &
-echo "pre-push: $tag is not released yet; scripts/release.sh is running in the background."
-echo "pre-push: it publishes once the push lands. Log: $root/build/release.log"
 exit 0

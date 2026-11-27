@@ -1,13 +1,21 @@
 #!/bin/bash
 # Builds the release zip and publishes a GitHub release for v$(cat VERSION).
-#   scripts/release.sh [--dry-run]
-# Needs a clean working tree on `main` and a logged-in `gh`. Does nothing if the release already exists.
+#   scripts/release.sh [--dry-run | --replace]
+# Needs a clean working tree on `main` and a logged-in `gh` (in CI, GH_TOKEN). Normally run by
+# .github/workflows/release.yml. Does nothing if the release already exists, unless --replace.
 # --dry-run builds the zip but prints the `gh release create` command instead of running it.
+# --replace rebuilds the zip and replaces the assets of an existing release (the tag is not moved).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 dry=0
-[ "${1:-}" = "--dry-run" ] && dry=1
+replace=0
+case "${1:-}" in
+    --dry-run) dry=1 ;;
+    --replace) replace=1 ;;
+    "") ;;
+    *) echo "release: unknown option '$1'" >&2; exit 2 ;;
+esac
 
 version="$(tr -d '[:space:]' < VERSION)"
 tag="v$version"
@@ -23,9 +31,13 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 # Already released? Distinguish "no such release" from a failed lookup.
+exists=0
 if view_out="$(gh release view "$tag" 2>&1)"; then
-    echo "release: $tag already released"
-    exit 0
+    if [ "$replace" -eq 0 ]; then
+        echo "release: $tag already released"
+        exit 0
+    fi
+    exists=1
 elif ! printf '%s' "$view_out" | grep -qi "not found"; then
     if [ "$dry" -eq 1 ]; then
         echo "release: (dry run) could not look up $tag on GitHub, assuming it is unreleased: $view_out"
@@ -57,6 +69,15 @@ echo "release: $zip is $((bytes / 1024)) KB"
 if [ "$bytes" -gt $((10 * 1024 * 1024)) ]; then
     echo "release: zip is larger than 10 MB" >&2
     exit 1
+fi
+
+if [ "$exists" -eq 1 ]; then
+    gh release upload "$tag" "$zip" "$zip.sha256" --clobber
+    echo "release: replaced the assets of $tag"
+    exit 0
+fi
+if [ "$replace" -eq 1 ]; then
+    echo "release: --replace given but $tag does not exist yet; publishing it"
 fi
 
 head_sha="$(git rev-parse HEAD)"

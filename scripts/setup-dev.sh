@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-time developer setup: turns on the repo's git hooks (the pre-push hook builds and releases).
+# One-time developer setup: turns on the repo's git hooks (the pre-push hook builds before main is pushed).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 git config core.hooksPath scripts/git-hooks

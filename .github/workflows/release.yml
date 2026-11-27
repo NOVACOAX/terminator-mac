@@ -1,0 +1,61 @@
+name: Release
+
+# On every push to main: run the tests, and if v<VERSION> has no GitHub release yet, build the
+# universal ad-hoc signed app and publish it with the matching CHANGELOG.md section as notes.
+# Run it by hand (Actions → Release → Run workflow) to rebuild; tick "replace" to swap the assets
+# of an existing release for a fresh build.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: "Replace the assets of an existing release with a fresh build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build-app.sh numbers builds by commit count
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ inputs.replace }}" = "true" ]; then
+            scripts/release.sh --replace
+          else
+            scripts/release.sh
+          fi
+
+      - name: Keep the zip as a workflow artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminator-build
+          path: |
+            build/Terminator-*.zip
+            build/Terminator-*.zip.sha256
+          if-no-files-found: ignore
